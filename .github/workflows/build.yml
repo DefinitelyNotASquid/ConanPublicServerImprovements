@@ -1,0 +1,51 @@
+# Builds winmm.dll from this source with a pinned compiler and publishes its SHA-256.
+# The build is reproducible: building the same commit with the same llvm-mingw release gives the same hash.
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      LLVM_MINGW: llvm-mingw-20261006-ucrt-x86_64
+      LLVM_MINGW_SHA256: 317492c456aa27ee607a5919f1d2d38dcdc1112516a24d0bf4b00d078f52d17a
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download llvm-mingw (pinned, checksum checked)
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\llvm-mingw.zip"
+          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20261006/$env:LLVM_MINGW.zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:LLVM_MINGW_SHA256) { throw "llvm-mingw checksum mismatch: $hash" }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+      - name: Build
+        shell: pwsh
+        run: .\build.ps1 -Toolchain "$env:RUNNER_TEMP\$env:LLVM_MINGW"
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $stage = "out\package"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item out\winmm.dll, ConanPublicServerImprovements.ini, README.md, LICENSE $stage
+          $hash = (Get-FileHash out\winmm.dll -Algorithm SHA256).Hash.ToLower()
+          "$hash  winmm.dll" | Set-Content "$stage\SHA256SUMS.txt" -Encoding ascii
+          Compress-Archive "$stage\*" "out\ConanPublicServerImprovements-$version.zip"
+          "winmm.dll SHA-256: $hash" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ConanPublicServerImprovements
+          path: out/ConanPublicServerImprovements-*.zip
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/ConanPublicServerImprovements-*.zip
+            out/package/SHA256SUMS.txt
