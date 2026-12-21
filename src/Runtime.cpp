@@ -22,6 +22,7 @@
 #include <cmath>
 #include <optional>
 #include <psapi.h>
+#include <random>
 #include <tlhelp32.h>
 #include <unordered_map>
 #include <unordered_set>
@@ -1511,6 +1512,12 @@ std::atomic<bool> battlEyeKickGuardOff{false};
 std::atomic<bool> buildingCheckOff{false}; // startup building check, set from the ini
 // RCON command groups, set from the ini: cpsi itself, and the groups that change things (off by default).
 std::atomic<bool> rconCommandsOff{false}, rconPlayerHelpOn{false}, rconQuestFixesOn{false}, rconItemsOn{false};
+// Player chat commands ([ChatCommands]): off as a whole until enabled; each command can be turned off.
+std::atomic<uint64_t> chatCommandsRun{0}, chatCommandErrors{0};
+using FullIntSetter = void (*)(void *, int, int, bool, bool);
+FullIntSetter fullIntSetter{}; // the protected int-stat setter, for !transmog (see DiscoverAuthoritySetter)
+std::atomic<bool> chatCommandsOn{false}, chatHelpOn{true}, chatTransmogOn{true}, chatOpenCachesOn{true},
+    chatShowCommands{true};
 std::atomic<uint64_t> battlEyeKicks{0}, battlEyeKicksGuarded{0}, battlEyeKicksSkipped{0}, battlEyeKicksPassed{0};
 std::mutex battlEyeKickMutex;
 std::deque<Json> battlEyeKickSamples;
@@ -3168,6 +3175,11 @@ void ReadSettings() {
     rconPlayerHelpOn = SettingBool(L"RconCommands", L"PlayerHelp", false);
     rconQuestFixesOn = SettingBool(L"RconCommands", L"QuestFixes", false);
     rconItemsOn = SettingBool(L"RconCommands", L"Items", false);
+    chatCommandsOn = SettingBool(L"ChatCommands", L"Enabled", false);
+    chatHelpOn = SettingBool(L"ChatCommands", L"Help", true);
+    chatTransmogOn = SettingBool(L"ChatCommands", L"Transmog", true);
+    chatOpenCachesOn = SettingBool(L"ChatCommands", L"OpenCaches", true);
+    chatShowCommands = SettingBool(L"ChatCommands", L"ShowCommandsInChat", true);
     {
         std::lock_guard<std::mutex> lock(messageMutex);
         magiLimitMessage = Utf8(SettingText(L"MagiCacheLimit", L"Message", L""));
@@ -3192,7 +3204,12 @@ void ReadSettings() {
                    "), startup building check " + onOff(!buildingCheckOff) + ", RCON commands " +
                    (rconCommandsOff ? std::string("off")
                                     : "on (PlayerHelp " + onOff(rconPlayerHelpOn) + ", QuestFixes " +
-                                          onOff(rconQuestFixesOn) + ", Items " + onOff(rconItemsOn) + ")");
+                                          onOff(rconQuestFixesOn) + ", Items " + onOff(rconItemsOn) + ")") +
+                   ", chat commands " +
+                   (chatCommandsOn ? "on (help " + onOff(chatHelpOn) + ", transmog " + onOff(chatTransmogOn) +
+                                         ", opencaches " + onOff(chatOpenCachesOn) + ", shown in chat " +
+                                         onOff(chatShowCommands) + ")"
+                                   : std::string("off"));
     if (summary != last) {
         last = summary;
         LogRuntime("Settings: " + summary);
@@ -3579,6 +3596,8 @@ std::string CpsiStatus() {
     text += "Magi cache limit: " + std::string(magiLimitOff ? "off" : "on") + " (" +
             std::to_string(magiCacheLimit.load()) + "), " + n(magiPurchasesBlocked) + " purchases refused\n";
     text += "Siptah world events: " + std::string(worldEventsOff ? "off" : events) + "\n";
+    text += "Chat commands: " + std::string(chatCommandsOn ? "on" : "off") + ", " + n(chatCommandsRun) + " run" +
+            (fullIntSetter ? "" : ", !transmog unavailable") + "\n";
     text += "Counts are since the server started.";
     return text;
 }
@@ -3697,17 +3716,25 @@ int AddTemplate(uintptr_t inventory, int templateId, int quantity) {
     if (needed < 0 || needed > free)
         Fail("not enough room in the backpack (needs " + std::to_string(needed) + " slots, " + std::to_string(free) +
              " free)");
+    // AddItemTemplate adds at most one stack per call (one item for things that don't stack), so it is called
+    // until the full amount is there or a call adds nothing.
     auto before = TemplateCount(inventory, templateId);
-    Invoke(inventory, "AddItemTemplate",
-           {{"TemplateId", Int(templateId)},
-            {"Index", Int(-1)},
-            {"Context", None()},
-            {"quantity", Int(quantity)},
-            {"loot", Bool(false)},
-            {"durabilityPercentage", Float(1.0f)},
-            {"durability", Float(-1.0f)}},
-           "IntProperty", 4);
-    auto delivered = TemplateCount(inventory, templateId) - before;
+    int delivered = 0;
+    for (int calls = 0; delivered < quantity && calls < 10000; ++calls) {
+        Invoke(inventory, "AddItemTemplate",
+               {{"TemplateId", Int(templateId)},
+                {"Index", Int(-1)},
+                {"Context", None()},
+                {"quantity", Int(quantity - delivered)},
+                {"loot", Bool(false)},
+                {"durabilityPercentage", Float(1.0f)},
+                {"durability", Float(-1.0f)}},
+               "IntProperty", 4);
+        auto now = TemplateCount(inventory, templateId) - before;
+        if (now <= delivered)
+            break;
+        delivered = now;
+    }
     if (delivered <= 0)
         Fail("the game added nothing (unknown template?)");
     return delivered;
@@ -4523,8 +4550,522 @@ void RconCommandsTick() {
         LogRuntime(std::string("RCON commands unavailable: ") + e.what());
     }
 }
+// ---- Player chat commands (!help, !transmog, !opencaches) ----
+// Read from the chat RPC the server receives (ServerSendChatMessage, whose layout ValidateChatLayout checked), queued,
+// and run on the game thread just after, from Drain. The reply is a private chat line. Unknown !words are left alone.
+
+// The game's protected int-stat setter. Appearance (ItemIntStat 70) is in the item's restricted-stat set, so the
+// reflected SetIntStat refuses it; the setter that skips that check is found by structure and checked: it reads the
+// same restricted-count global as the ordinary setter, tail-calls the same storage setter, and its restriction list
+// holds 70. Anything else and transmog stays off.
+uintptr_t TailJump(uintptr_t function, const std::vector<unsigned char> &code) {
+    uintptr_t target{};
+    for (size_t offset = 0; offset + 16 < code.size();) {
+        hde64s instruction{};
+        auto size = hde64_disasm(code.data() + offset, &instruction);
+        if (!size || (instruction.flags & F_ERROR) || offset + size > code.size() - 16)
+            Fail("native_instruction_decode_failed");
+        if (instruction.opcode == 0xe9) {
+            if (target)
+                Fail("multiple_native_tail_jumps");
+            target = function + offset + size + static_cast<int32_t>(instruction.imm.imm32);
+        }
+        offset += size;
+    }
+    if (!target)
+        Fail("native_tail_jump_missing");
+    return target;
+}
+void DiscoverAuthoritySetter() {
+    auto fn = FindFunction(Class("GameItem"), "SetIntStat");
+    auto thunk = Get<uintptr_t>(fn.address + 0xd8);
+    auto thunkCode = FunctionCode(thunk);
+    auto cdo = Default("GameItem");
+    auto vtable = Get<uintptr_t>(cdo);
+    std::set<uintptr_t> ordinary;
+    for (size_t offset = 0; offset + 16 < thunkCode.size();) {
+        hde64s instruction{};
+        auto size = hde64_disasm(thunkCode.data() + offset, &instruction);
+        if (!size || (instruction.flags & F_ERROR) || offset + size > thunkCode.size() - 16)
+            Fail("setter_thunk_decode_failed");
+        if (instruction.opcode == 0xff && instruction.modrm_mod == 2 && instruction.modrm_reg == 2 &&
+            instruction.modrm_rm == 0) {
+            auto slot = instruction.disp.disp32;
+            if (slot < 2048 && !(slot & 7)) {
+                auto target = Get<uintptr_t>(vtable + slot);
+                std::array<unsigned char, 4> prefix{};
+                if (Read(target, prefix.data(), prefix.size()) &&
+                    prefix == std::array<unsigned char, 4>{0x40, 0x53, 0x8b, 0x05})
+                    ordinary.insert(target);
+            }
+        }
+        offset += size;
+    }
+    if (ordinary.size() != 1)
+        Fail("ordinary_item_setter_not_uniquely_resolved");
+    auto normal = *ordinary.begin();
+    auto normalCode = FunctionCode(normal);
+    int32_t displacement{};
+    memcpy(&displacement, normalCode.data() + 4, 4);
+    auto restrictedCount = normal + 8 + displacement;
+    auto storageSetter = TailJump(normal, normalCode);
+    if (Get<int>(restrictedCount) != 1)
+        Fail("restricted_stat_set_size_changed");
+    const std::vector<unsigned char> signature = {0x40, 0x53, 0x80, 0x7c, 0x24, 0x30, 0,
+                                                  0x45, 0x8b, 0xd8, 0x48, 0x8b, 0xd9, 0x75};
+    std::set<uintptr_t> candidates;
+    for (auto section : engine.sections) {
+        if (!section.executable)
+            continue;
+        std::vector<unsigned char> code(section.size);
+        if (!Read(section.address, code.data(), code.size()))
+            continue;
+        auto start = code.begin();
+        for (;;) {
+            auto found = std::search(start, code.end(), signature.begin(), signature.end());
+            if (found == code.end())
+                break;
+            auto function = section.address + static_cast<uintptr_t>(found - code.begin());
+            start = found + 1;
+            std::vector<unsigned char> body;
+            try {
+                body = FunctionCode(function);
+            } catch (...) {
+                continue;
+            }
+            if (body.size() < 40 || body[15] != 0x8b || body[16] != 0x05)
+                continue;
+            int32_t relative{};
+            memcpy(&relative, body.data() + 17, 4);
+            if (function + 21 + relative != restrictedCount || TailJump(function, body) != storageSetter)
+                continue;
+            bool restrictedAppearance = false;
+            for (size_t i = 0; i + 7 < body.size() - 16; ++i) {
+                if (body[i] != 0x4c || body[i + 1] != 0x8b || body[i + 2] != 0x05)
+                    continue;
+                memcpy(&relative, body.data() + i + 3, 4);
+                auto data = Get<uintptr_t>(function + i + 7 + relative);
+                if (data && Get<int>(data) == 70)
+                    restrictedAppearance = true;
+            }
+            if (restrictedAppearance)
+                candidates.insert(function);
+        }
+    }
+    if (candidates.size() != 1)
+        Fail("authority_setter_not_uniquely_validated");
+    fullIntSetter = reinterpret_cast<FullIntSetter>(*candidates.begin());
+}
+std::map<std::string, int> StatEnum(uintptr_t item, const std::string &function) {
+    auto fn = FindFunction(Get<uintptr_t>(item + 0x10), function);
+    for (auto &property : fn.parameters)
+        if (property.name == "statID") {
+            auto values = Enumerators(property);
+            if (values.empty())
+                Fail("stat_enum_not_found");
+            return values;
+        }
+    Fail("stat_parameter_not_found");
+}
+bool Sentinel(const std::string &name) {
+    return name.find("MAX") != std::string::npos || name == "Max" || name == "Count" || name == "Invalid";
+}
+// Every int and float stat but appearance, plus the base template: what must not change when the look does.
+std::map<std::string, double> StatsBesidesAppearance(uintptr_t item) {
+    std::map<std::string, double> stats;
+    for (auto &entry : StatEnum(item, "GetIntStat"))
+        if (!Sentinel(entry.first) && entry.second != 70)
+            stats["i:" + entry.first] = IntStat(item, entry.second);
+    for (auto &entry : StatEnum(item, "GetFloatStat"))
+        if (!Sentinel(entry.first))
+            stats["f:" + entry.first] = FloatStat(item, entry.second);
+    stats["template"] = BaseTemplate(item);
+    return stats;
+}
+// Sets an item's appearance through the protected setter after the game accepts the look for that slot; if any
+// other stat changes or the look didn't take, the old appearance is put back.
+void ApplyAppearance(uintptr_t item, int appearance) {
+    if (!fullIntSetter)
+        Fail("appearance_setter_unavailable");
+    if (appearance <= 0)
+        Fail("appearance_must_be_positive_template_id");
+    if (!Return<uint8_t>(Invoke(item, "CanBeVisualItem", {{"TemplateId", Int(appearance)}}, "BoolProperty", 1)))
+        Fail("game_rejected_visual_template");
+    if (IntStat(item, 0) != 1 || IntStat(item, 1) != 1)
+        Fail("transmog_requires_single_nonstackable_item");
+    auto sourceStat = [&](int id) {
+        return Return<int>(Invoke(Default("GameItemSpawner"), "GetGameItemDefaultIntStatValue",
+                                  {{"TemplateId", Int(appearance)}, {"statID", Byte(id)}}, "IntProperty", 4));
+    };
+    auto location = IntStat(item, 17), weapon = IntStat(item, 23);
+    if ((!location && !weapon) || sourceStat(0) != 1 || sourceStat(17) != location || sourceStat(23) != weapon)
+        Fail("incompatible_appearance_equipment_slot_or_weapon_type");
+    auto before = StatsBesidesAppearance(item);
+    auto oldLook = IntStat(item, 70);
+    std::string problem;
+    try {
+        fullIntSetter(reinterpret_cast<void *>(item), 70, appearance, true, true);
+        if (StatsBesidesAppearance(item) != before)
+            problem = "nonappearance_state_changed";
+        else if (IntStat(item, 70) != appearance ||
+                 Return<int>(Invoke(item, "GetVisualItemTemplateId", {}, "IntProperty", 4)) != appearance)
+            problem = "visual_getter_did_not_accept_appearance";
+    } catch (const std::exception &error) {
+        problem = error.what();
+    }
+    if (!problem.empty()) {
+        try {
+            Ref(item, true);
+            fullIntSetter(reinterpret_cast<void *>(item), 70, oldLook, true, true);
+        } catch (...) {
+        }
+        Fail("transmog_failed_restored:" + problem);
+    }
+}
+int TemplateDefault(int templateId, int stat) {
+    return Return<int>(Invoke(Default("GameItemSpawner"), "GetGameItemDefaultIntStatValue",
+                              {{"TemplateId", Int(templateId)}, {"statID", Byte(stat)}}, "IntProperty", 4));
+}
+void SetDye(uintptr_t item, int stat, int value) {
+    Invoke(item, "SetIntStat", {{"statID", Byte(stat)}, {"Value", Int(value)}, {"Replicate", Bool(true)}}, "", 0);
+    if (IntStat(item, stat) != value && fullIntSetter)
+        fullIntSetter(reinterpret_cast<void *>(item), stat, value, true, true);
+    if (IntStat(item, stat) != value)
+        Fail("dye_not_applied:stat=" + std::to_string(stat));
+}
+// !transmog: each equipped armor piece's look (appearance 70 and dyes 42-45) is copied onto every backpack copy of
+// the same item that still has all five at its template's defaults. Armor is EQUIP_LOCATION 3 head .. 7 feet;
+// `only` (3-7) limits it to one slot. Returns the reply.
+std::string CopyLooks(uintptr_t character, int only, const char *slotName) {
+    static const char *names[] = {"", "", "", "helm", "chest", "gloves", "leggings", "boots"};
+    auto equipment = CharacterInventory(character, "equipment");
+    auto backpack = CharacterInventory(character, "backpack");
+    int pieces = 0, withLook = 0, failed = 0;
+    std::map<int, int> changed;
+    auto equipped = InventorySize(equipment);
+    for (int slot = 0; slot < equipped; ++slot) {
+        auto piece = InventoryItem(equipment, slot);
+        if (!piece)
+            continue;
+        auto location = IntStat(piece, 17);
+        if (location < 3 || location > 7 || IntStat(piece, 23) != 0 || (only && location != only))
+            continue;
+        ++pieces;
+        auto base = BaseTemplate(piece);
+        auto look = IntStat(piece, 70);
+        int dyes[4], defaults[4];
+        bool dyed = false;
+        for (int i = 0; i < 4; ++i) {
+            dyes[i] = IntStat(piece, 42 + i);
+            defaults[i] = TemplateDefault(base, 42 + i);
+            dyed = dyed || dyes[i] != defaults[i];
+        }
+        auto defaultLook = TemplateDefault(base, 70);
+        bool transmogged = look != defaultLook;
+        if (!transmogged && !dyed)
+            continue;
+        ++withLook;
+        auto carried = InventorySize(backpack);
+        for (int at = 0; at < carried; ++at) {
+            auto item = InventoryItem(backpack, at);
+            if (!item || BaseTemplate(item) != base || IntStat(item, 0) != 1 || IntStat(item, 1) != 1)
+                continue;
+            bool untouched = IntStat(item, 70) == defaultLook;
+            for (int i = 0; i < 4 && untouched; ++i)
+                untouched = IntStat(item, 42 + i) == defaults[i];
+            if (!untouched)
+                continue;
+            try {
+                if (transmogged)
+                    ApplyAppearance(item, look);
+                for (int i = 0; i < 4; ++i)
+                    if (dyes[i] != defaults[i])
+                        SetDye(item, 42 + i, dyes[i]);
+                ++changed[location];
+            } catch (const std::exception &e) {
+                ++failed;
+                LogRuntime(std::string("!transmog: a piece could not be changed: ") + e.what());
+            }
+        }
+    }
+    if (!pieces)
+        return only ? std::string("You aren't wearing a ") + slotName + " piece." : "You aren't wearing any armor.";
+    if (!withLook)
+        return "What you're wearing has no transmog or dye to copy.";
+    std::vector<std::string> parts;
+    for (auto &[location, count] : changed)
+        parts.push_back(std::to_string(count) + " " + names[location]);
+    if (parts.empty())
+        return failed ? std::to_string(failed) + (failed == 1 ? " piece" : " pieces") +
+                            " couldn't be changed; nothing else was."
+                      : "Nothing to change: carry untransmogged, undyed copies of what you're wearing in your backpack.";
+    std::string list = parts[0];
+    for (size_t i = 1; i < parts.size(); ++i)
+        list += (i + 1 == parts.size() ? " and " : ", ") + parts[i];
+    return "Matched " + list + " in your backpack to what you're wearing." +
+           (failed ? " " + std::to_string(failed) + " couldn't be changed." : std::string());
+}
+
+// !opencaches. What an Ophidian Magi's Cache gives, read from BPGameItemMekReward_T1's OnUseItem: five fixed rolls
+// (inclusive ranges), a Sorcerous Spell Page on a 1-100 roll of 10 or less, and on a coin flip one of Sorcerous
+// Reagents, Cloth Pouch or Leather Pouch.
+struct CacheItem {
+    int templateId;
+    const char *name;
+    int stackSize;
+};
+const CacheItem cacheItems[] = {{11053, "Goldstone", 1000},          {11052, "Silverstone", 1000},
+                                {11070, "Alchemical Base", 500},     {14173, "Steelfire", 500},
+                                {14182, "Demon Blood", 200},         {11131, "Sorcerous Spell Page", 20},
+                                {11150, "Sorcerous Reagents", 15},   {11151, "Cloth Pouch", 10},
+                                {11152, "Leather Pouch", 5}};
+const int cacheFixed[][3] = {{11053, 6, 9}, {11052, 6, 10}, {11070, 12, 20}, {14173, 10, 20}, {14182, 1, 4}};
+constexpr int cacheBonus[] = {11150, 11151, 11152};
+constexpr int spellPage = 11131;
+using Loot = std::map<int, int>;
+// Running totals after each cache: element i is the loot of the first i + 1 caches.
+std::vector<Loot> RollCachePrefixes(int caches) {
+    static std::mt19937 random{std::random_device{}()};
+    auto roll = [](int low, int high) { return std::uniform_int_distribution<int>(low, high)(random); };
+    std::vector<Loot> prefixes;
+    prefixes.reserve(static_cast<size_t>(caches));
+    Loot totals;
+    for (int i = 0; i < caches; ++i) {
+        for (auto &fixed : cacheFixed)
+            totals[fixed[0]] += roll(fixed[1], fixed[2]);
+        if (roll(1, 100) <= 10)
+            ++totals[spellPage];
+        if (roll(0, 1) == 1)
+            ++totals[cacheBonus[roll(0, 2)]];
+        prefixes.push_back(totals);
+    }
+    return prefixes;
+}
+// Slots the loot needs if none of it joins a stack already in the backpack (never an underestimate).
+int CacheSlotsNeeded(const Loot &loot) {
+    int slots = 0;
+    for (auto &item : cacheItems) {
+        auto found = loot.find(item.templateId);
+        if (found != loot.end())
+            slots += (found->second + item.stackSize - 1) / item.stackSize;
+    }
+    return slots;
+}
+// AddItemTemplate adds at most one stack per call, so each amount is added until it is all there.
+int AddUntil(uintptr_t inventory, int templateId, int quantity) {
+    auto start = TemplateCount(inventory, templateId);
+    int delivered = 0;
+    for (int calls = 0; delivered < quantity && calls < 100000; ++calls) {
+        Invoke(inventory, "AddItemTemplate",
+               {{"TemplateId", Int(templateId)},
+                {"Index", Int(-1)},
+                {"Context", None()},
+                {"quantity", Int(quantity - delivered)},
+                {"loot", Bool(false)},
+                {"durabilityPercentage", Float(1.0f)},
+                {"durability", Float(-1.0f)}},
+               "IntProperty", 4);
+        auto now = TemplateCount(inventory, templateId) - start;
+        if (now <= delivered)
+            break;
+        delivered = now;
+    }
+    return delivered;
+}
+// Occupied slots and capacity of an inventory of any size (Mek-Kamoses' dialogue can push a backpack far past its
+// limit). Occupied is the engine's own count: capacity minus GetFreeSpaceCount, negative when over-full.
+std::pair<int, int> SlotUse(uintptr_t inventory) {
+    auto max = Member(inventory, "MaxItemCount");
+    if (max.type != "IntProperty" || max.size != 4)
+        Fail("inventory_capacity_schema_mismatch");
+    auto capacity = Get<int>(inventory + max.offset);
+    auto free = Return<int>(Invoke(inventory, "GetFreeSpaceCount", {}, "IntProperty", 4));
+    if (capacity < 0 || capacity > 100000 || capacity - free < 0 || capacity - free > 1000000)
+        Fail("inventory_capacity_out_of_range");
+    return {capacity - free, capacity};
+}
+std::string OpenCaches(uintptr_t character) {
+    constexpr int cache = 11180;
+    auto inventory = CharacterInventory(character, "backpack");
+    auto held = TemplateCount(inventory, cache);
+    if (held <= 0)
+        return "You have no Ophidian Magi's Caches in your backpack.";
+    auto [used, capacity] = SlotUse(inventory);
+    // The backpack may never end fuller than its capacity, or than it already is when it is over capacity.
+    auto ceiling = std::max(capacity, used);
+    auto prefixes = RollCachePrefixes(held);
+    int count = 0;
+    for (int n = held; n > 0; --n)
+        if (used - n + CacheSlotsNeeded(prefixes[static_cast<size_t>(n) - 1]) <= ceiling) {
+            count = n;
+            break;
+        }
+    if (!count)
+        return "Your backpack is too full to open any Ophidian Magi's Caches; make some room first.";
+    const auto &loot = prefixes[static_cast<size_t>(count) - 1];
+    // Remove the caches, check the room again, then add the loot; if it no longer fits, the caches go back.
+    Invoke(inventory, "ValidatedDeleteItemsByTemplate",
+           {{"TemplateId", Int(cache)}, {"Context", None()}, {"quantity", Int(count)}}, "BoolProperty", 1);
+    auto removed = held - TemplateCount(inventory, cache);
+    if (removed <= 0)
+        return "Your caches couldn't be opened right now; nothing was changed.";
+    auto putBack = [&](int amount) { return AddUntil(inventory, cache, amount) == amount; };
+    if (removed != count) {
+        if (!putBack(removed))
+            LogRuntime("!opencaches: could not put back " + std::to_string(removed) + " caches after a partial removal");
+        return "Your caches couldn't be opened right now; nothing was changed.";
+    }
+    int needed = 0;
+    for (auto &[id, amount] : loot)
+        if (amount > 0) {
+            auto slots = Return<int>(Invoke(inventory, "GetSpaceNeededForItems",
+                                            {{"TemplateId", Int(id)}, {"count", Int(amount)}}, "IntProperty", 4));
+            if (slots < 0)
+                Fail("unknown_loot_template:" + std::to_string(id));
+            needed += slots;
+        }
+    if (needed > ceiling - SlotUse(inventory).first) {
+        if (!putBack(count)) {
+            LogRuntime("!opencaches: could not put back " + std::to_string(count) + " caches; check this player");
+            return "Opening your caches went wrong; ask an admin to check your backpack.";
+        }
+        return "Your backpack is too full to open your Ophidian Magi's Caches; make some room first.";
+    }
+    std::string got;
+    bool complete = true;
+    for (auto &item : cacheItems) {
+        auto found = loot.find(item.templateId);
+        if (found == loot.end() || found->second <= 0)
+            continue;
+        auto delivered = AddUntil(inventory, item.templateId, found->second);
+        complete = complete && delivered == found->second;
+        got += (got.empty() ? "" : ", ") + std::to_string(delivered) + " " + item.name;
+    }
+    LogRuntime("!opencaches: opened " + std::to_string(count) + " caches: " + got + (complete ? "" : " (INCOMPLETE)"));
+    auto left = held - count;
+    std::string reply = "Opened " + std::to_string(count) + " Ophidian Magi's Cache" + (count == 1 ? "" : "s") + ": " +
+                        got + ".";
+    if (!complete)
+        reply += " Not all the loot arrived; ask an admin.";
+    else if (left > 0)
+        reply += " " + std::to_string(left) + " left: make room in your backpack and type !opencaches again.";
+    return reply;
+}
+
+// Settings ([ChatCommands]) and the queue.
+struct PendingChatCommand {
+    Handle controller;
+    std::string command;
+};
+std::deque<PendingChatCommand> chatCommandQueue;      // game thread only
+std::map<std::pair<int64_t, std::string>, uint64_t> chatCommandLast; // (character, command group) -> last run
+struct ChatCommandInfo {
+    const char *name;
+    int location; // transmog: EQUIP_LOCATION, 0 every slot
+    const std::atomic<bool> *on;
+    uint64_t cooldownMs;
+};
+const ChatCommandInfo chatCommandTable[] = {
+    {"help", 0, &chatHelpOn, 2000},           {"transmog", 0, &chatTransmogOn, 5000},
+    {"transmog-helm", 3, &chatTransmogOn, 5000}, {"transmog-chest", 4, &chatTransmogOn, 5000},
+    {"transmog-gloves", 5, &chatTransmogOn, 5000}, {"transmog-leggings", 6, &chatTransmogOn, 5000},
+    {"transmog-boots", 7, &chatTransmogOn, 5000}, {"opencaches", 0, &chatOpenCachesOn, 10000}};
+const ChatCommandInfo *ChatCommand(const std::string &message) {
+    auto text = message;
+    while (!text.empty() && isspace(static_cast<unsigned char>(text.back())))
+        text.pop_back();
+    size_t start = 0;
+    while (start < text.size() && isspace(static_cast<unsigned char>(text[start])))
+        ++start;
+    if (start >= text.size() || text[start] != '!')
+        return nullptr;
+    auto name = Lower(text.substr(start + 1));
+    for (auto &entry : chatCommandTable)
+        if (name == entry.name && entry.on->load())
+            return &entry;
+    return nullptr;
+}
+std::string ChatHelp() {
+    std::string text = "Commands:";
+    if (chatTransmogOn)
+        text += " !transmog copies the transmog and dyes of the armor you wear onto untouched copies in your backpack "
+                "(or one slot: !transmog-helm, -chest, -gloves, -leggings, -boots).";
+    if (chatOpenCachesOn)
+        text += " !opencaches opens the Ophidian Magi's Caches in your backpack.";
+    return text;
+}
+// EventHook, game thread: true when the chat message is one of our commands and must not be shown.
+bool SeeChatCommand(uintptr_t controller, uintptr_t frame) {
+    if (Get<uint8_t>(frame + 120)) // generated by the game, not typed
+        return false;
+    auto command = ChatCommand(ReadFString(frame + 104));
+    if (!command)
+        return false;
+    if (chatCommandQueue.size() < 64)
+        chatCommandQueue.push_back({Ref(controller), command->name});
+    return !chatShowCommands;
+}
+// Drain, game thread: runs queued commands after the chat RPC has returned.
+void ChatCommandsTick() {
+    while (!chatCommandQueue.empty()) {
+        auto pending = chatCommandQueue.front();
+        chatCommandQueue.pop_front();
+        uintptr_t controller = 0;
+        std::string who = "?";
+        try {
+            controller = Resolve(pending.controller);
+            RequireClass(controller, "ConanPlayerController");
+            const ChatCommandInfo *command = nullptr;
+            for (auto &entry : chatCommandTable)
+                if (pending.command == entry.name)
+                    command = &entry;
+            if (!command)
+                continue;
+            auto character = PointerMember(controller, "Character");
+            if (!character || !ClassIs(Get<uintptr_t>(character + 0x10), Class("ConanCharacter"))) {
+                SendChat(controller, "Global", "Server", "Spawn your character first, then try again.");
+                continue;
+            }
+            auto id = StableIdMember(character, "CharacterStableId");
+            try {
+                who = CharacterName(character) + " (" + std::to_string(id) + ")";
+            } catch (...) {
+                who = std::to_string(id);
+            }
+            auto now = GetTickCount64();
+            auto group = pending.command.rfind("transmog", 0) == 0 ? std::string("transmog") : pending.command;
+            auto &last = chatCommandLast[{id, group}];
+            if (last && now - last < command->cooldownMs)
+                continue; // a repeat within the cooldown is ignored
+            last = now;
+            std::string reply;
+            if (pending.command == "help")
+                reply = ChatHelp();
+            else if (pending.command == "opencaches")
+                reply = OpenCaches(character);
+            else if (!fullIntSetter)
+                reply = "!transmog is not available on this server right now.";
+            else
+                reply = CopyLooks(character, command->location, command->name + 9);
+            ++chatCommandsRun;
+            SendChat(controller, "Global", "Server", reply);
+            if (pending.command != "help")
+                LogRuntime("Chat command !" + pending.command + " from " + who + ": " + reply);
+        } catch (const std::exception &e) {
+            ++chatCommandErrors;
+            LogRuntime("Chat command !" + pending.command + " from " + who + " failed: " + e.what());
+            try {
+                if (controller)
+                    SendChat(controller, "Global", "Server", "That command couldn't run right now; nothing was changed.");
+            } catch (...) {
+            }
+        }
+    }
+}
 void Drain() {
     if (enabled) {
+        if (!chatCommandQueue.empty())
+            ChatCommandsTick();
         StartupBuildingCheckTick();
         RconCommandsTick();
         if (!pendingCorpses.empty())
@@ -4538,6 +5079,15 @@ void Drain() {
 }
 void EventHook(void *object, void *function, void *parameters) {
     thread_local int depth = 0;
+    if (enabled && chatCommandsOn && function && parameters && chatFunction &&
+        reinterpret_cast<uintptr_t>(function) == chatFunction && GetCurrentThreadId() == gameThreadId)
+        try {
+            if (SeeChatCommand(reinterpret_cast<uintptr_t>(object), reinterpret_cast<uintptr_t>(parameters)))
+                return; // a command, kept out of chat ([ChatCommands] ShowCommandsInChat=false)
+        } catch (const std::exception &e) {
+            if (++chatCommandErrors <= 5)
+                LogRuntime(std::string("Chat command check failed: ") + e.what());
+        }
     bool blockPurchase = false;
     if (enabled && !magiLimitOff && object && function && parameters && GetCurrentThreadId() == gameThreadId)
         try {
@@ -4797,6 +5347,12 @@ void StartRuntime(const EngineAnchors &anchors, const std::filesystem::path &dir
             ArmStartupBuildingCheck();
         } catch (const std::exception &e) {
             LogRuntime(std::string("Startup building check unavailable: ") + e.what());
+        }
+        try {
+            DiscoverAuthoritySetter();
+            LogRuntime("Appearance setter ready (for !transmog)");
+        } catch (const std::exception &e) {
+            LogRuntime(std::string("!transmog unavailable: ") + e.what());
         }
         try {
             ArmRconCommands();
