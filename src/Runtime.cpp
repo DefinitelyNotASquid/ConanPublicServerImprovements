@@ -128,17 +128,23 @@ void RequireClass(uintptr_t object, const std::string &name) {
 }
 
 // Worker snapshots contain only handles. Game-thread execution revalidates every handle.
-template <class Visitor> void Snapshot(Visitor visit) {
+// SnapshotRange visits the object slots [begin, end) (end clipped to the table) and returns the table's size, so a
+// long walk can be split across ticks.
+template <class Visitor> int SnapshotRange(int begin, int end, Visitor visit) {
     auto objects = CurrentObjects();
-    for (int first = 0; first < objects.count; first += 65536) {
+    end = std::min(end, objects.count);
+    for (int first = (std::max(begin, 0) / 65536) * 65536; first < end; first += 65536) {
         auto count = std::min(65536, objects.count - first);
         auto chunk = objects.chunked ? Get<uintptr_t>(objects.chunks + (first / 65536) * 8)
                                      : objects.chunks + first * objects.stride;
-        std::vector<unsigned char> items(static_cast<size_t>(count) * objects.stride);
-        if (!Read(chunk, items.data(), items.size()))
+        auto from = std::max(begin - first, 0), to = std::min(end - first, count);
+        if (from >= to)
             continue;
-        for (int local = 0; local < count; ++local) {
-            auto item = items.data() + local * objects.stride;
+        std::vector<unsigned char> items(static_cast<size_t>(to - from) * objects.stride);
+        if (!Read(chunk + static_cast<uintptr_t>(from) * objects.stride, items.data(), items.size()))
+            continue;
+        for (int local = from; local < to; ++local) {
+            auto item = items.data() + (local - from) * objects.stride;
             uintptr_t object{};
             uint32_t flags{};
             int serial{};
@@ -161,6 +167,10 @@ template <class Visitor> void Snapshot(Visitor visit) {
             visit(object, klass, objectFlags, Handle{index, serial});
         }
     }
+    return objects.count;
+}
+template <class Visitor> void Snapshot(Visitor visit) {
+    SnapshotRange(0, INT_MAX, visit);
 }
 void IndexClasses() {
     // Native Class objects are rooted and metadata remains stable after initialization.
@@ -627,6 +637,8 @@ struct Result {
     std::array<unsigned char, 512> bytes{};
     Function function;
 };
+// Set (game thread only, by OutCall) to let Invoke leave plain numeric output parameters for the function to fill.
+bool invokeAllowsNumericOut = false;
 // targetResolved: the caller resolved target through the registry earlier in this same game-thread call,
 // so it cannot have been collected since; skips the registry check, which costs about 14 reads.
 Result Invoke(uintptr_t target, const std::string &name, const std::map<std::string, Value> &arguments,
@@ -660,8 +672,13 @@ Result Invoke(uintptr_t target, const std::string &name, const std::map<std::str
             continue;
         }
         // Const reference (ConstParm|OutParm|ReferenceParm) is an input; true outputs are refused.
-        if ((p.flags & 0x100) && !(p.flags & 0x2))
+        if ((p.flags & 0x100) && !(p.flags & 0x2)) {
+            static const std::set<std::string> numeric = {"DoubleProperty", "FloatProperty", "IntProperty",
+                                                          "ByteProperty", "BoolProperty", "Int64Property"};
+            if (invokeAllowsNumericOut && numeric.count(p.type) && p.size <= 8)
+                continue;
             Fail("out_parameter_not_supported");
+        }
         auto value = std::find_if(arguments.begin(), arguments.end(), [&](const auto &entry) {
             return _stricmp(entry.first.c_str(), p.name.c_str()) == 0;
         });
@@ -981,6 +998,9 @@ class OwnedText {
     OwnedText(const OwnedText &) = delete;
     OwnedText &operator=(const OwnedText &) = delete;
     std::array<unsigned char, 16> bytes{};
+    // Set after handing the text to something that keeps its own copy (SetCharacterName): our one
+    // reference is then released whatever the count, as long as the count is still plausible.
+    bool kept = false;
     uintptr_t Data() const { return *reinterpret_cast<const uintptr_t *>(bytes.data()); }
 };
 std::array<unsigned char, 16> BuildText(const std::string &text) {
@@ -1085,7 +1105,8 @@ OwnedText::~OwnedText() {
         return;
     // Anything that kept a copy holds its own reference; only ours is released. A count other than 1
     // means something unexpected holds it, so it is left alone rather than freed under them.
-    if (Get<int>(data + textFactory.refOffset) == 1)
+    auto count = Get<int>(data + textFactory.refOffset);
+    if (count == 1 || (kept && count > 1 && count < 1024))
         ReleaseText(data);
     else
         LogRuntime("Text left unreleased: unexpected reference count");
@@ -1511,7 +1532,8 @@ std::optional<Handle> battlEyeInstance;
 std::atomic<bool> battlEyeKickGuardOff{false};
 std::atomic<bool> buildingCheckOff{false}; // startup building check, set from the ini
 // RCON command groups, set from the ini: cpsi itself, and the groups that change things (off by default).
-std::atomic<bool> rconCommandsOff{false}, rconPlayerHelpOn{false}, rconQuestFixesOn{false}, rconItemsOn{false};
+std::atomic<bool> rconCommandsOff{false}, rconPlayerHelpOn{false}, rconQuestFixesOn{false}, rconItemsOn{false},
+    rconEditsOn{false};
 // Player chat commands ([ChatCommands]): off as a whole until enabled; each command can be turned off.
 std::atomic<uint64_t> chatCommandsRun{0}, chatCommandErrors{0};
 using FullIntSetter = void (*)(void *, int, int, bool, bool);
@@ -3175,6 +3197,7 @@ void ReadSettings() {
     rconPlayerHelpOn = SettingBool(L"RconCommands", L"PlayerHelp", false);
     rconQuestFixesOn = SettingBool(L"RconCommands", L"QuestFixes", false);
     rconItemsOn = SettingBool(L"RconCommands", L"Items", false);
+    rconEditsOn = SettingBool(L"RconCommands", L"Edits", false);
     chatCommandsOn = SettingBool(L"ChatCommands", L"Enabled", false);
     chatHelpOn = SettingBool(L"ChatCommands", L"Help", true);
     chatTransmogOn = SettingBool(L"ChatCommands", L"Transmog", true);
@@ -3204,7 +3227,8 @@ void ReadSettings() {
                    "), startup building check " + onOff(!buildingCheckOff) + ", RCON commands " +
                    (rconCommandsOff ? std::string("off")
                                     : "on (PlayerHelp " + onOff(rconPlayerHelpOn) + ", QuestFixes " +
-                                          onOff(rconQuestFixesOn) + ", Items " + onOff(rconItemsOn) + ")") +
+                                          onOff(rconQuestFixesOn) + ", Items " + onOff(rconItemsOn) + ", Edits " +
+                                          onOff(rconEditsOn) + ")") +
                    ", chat commands " +
                    (chatCommandsOn ? "on (help " + onOff(chatHelpOn) + ", transmog " + onOff(chatTransmogOn) +
                                          ", opencaches " + onOff(chatOpenCachesOn) + ", shown in chat " +
@@ -3553,6 +3577,8 @@ void ArmRconCommands() {
     rcon.registerSlot = registration.registerSlot;
     rconArmed = true;
 }
+// `cpsi json ...` (for admin tools): commands that list things also fill this with structured data.
+thread_local Json *cpsiData = nullptr;
 std::string FixState(bool off, bool ready) {
     return off ? "off" : ready ? "on" : "unavailable";
 }
@@ -3578,6 +3604,46 @@ std::string CpsiStatus() {
         events = worldEventsState;
     }
     auto n = [](const std::atomic<uint64_t> &value) { return std::to_string(value.load()); };
+    if (cpsiData) {
+        uint64_t seconds = 0;
+        if (uptime != "?") {
+            FILETIME now{};
+            GetSystemTimeAsFileTime(&now);
+            seconds = (ULARGE_INTEGER{{now.dwLowDateTime, now.dwHighDateTime}}.QuadPart -
+                       ULARGE_INTEGER{{created.dwLowDateTime, created.dwHighDateTime}}.QuadPart) /
+                      10000000ULL;
+        }
+        auto &d = *cpsiData;
+        d["version"] = CPSI_VERSION;
+        d["uptimeSeconds"] = seconds;
+        d["runtimeEnabled"] = enabled.load();
+        d["groups"] = {{"PlayerHelp", rconPlayerHelpOn.load()},
+                       {"QuestFixes", rconQuestFixesOn.load()},
+                       {"Items", rconItemsOn.load()},
+                       {"Edits", rconEditsOn.load()}};
+        d["features"] = Json::array({
+            {{"name", "Corrupting Curse fix"}, {"state", FixState(curseFixOff, buffStartName != 0)},
+             {"counters", {{"clearsCorrected", cursePatched.load()}, {"selfRefreshesBlocked", curseSelfRefreshBlocked.load()}}}},
+            {{"name", "BattlEye kick guard"}, {"state", FixState(battlEyeKickGuardOff, originalBattlEyeKick != nullptr)},
+             {"counters", {{"kicksMadeSafe", battlEyeKicksGuarded.load()}, {"skipped", battlEyeKicksSkipped.load()},
+                           {"messagesShown", battlEyeKickNotices.load()}}}},
+            {{"name", "Account rescue"}, {"state", FixState(accountRescueOff, originalAccountDecide != nullptr)},
+             {"counters", {{"accountsRescued", accountRescues.load()}}}},
+            {{"name", "Startup building check"},
+             {"state", buildingCheckOff ? std::string("off") : !validateAllBuildings ? "unavailable" : "on"},
+             {"detail", buildingCheck}},
+            {{"name", "Claim body rule"}, {"state", FixState(claimCorpseOff, originalRegisterCorpse != nullptr)},
+             {"counters", {{"bodiesLimited", claimCorpseCut.load()}}}},
+            {{"name", "Siege support rule"}, {"state", siegeSupportOff ? "off" : "on"},
+             {"counters", {{"placementsRefused", siegePlacementsBlocked.load()}}}},
+            {{"name", "Magi cache limit"}, {"state", magiLimitOff ? "off" : "on"},
+             {"detail", std::to_string(magiCacheLimit.load())},
+             {"counters", {{"purchasesRefused", magiPurchasesBlocked.load()}}}},
+            {{"name", "Siptah world events"}, {"state", worldEventsOff ? "off" : "on"}, {"detail", events}},
+            {{"name", "Chat commands"}, {"state", chatCommandsOn ? "on" : "off"},
+             {"detail", fullIntSetter ? "" : "!transmog unavailable"},
+             {"counters", {{"run", chatCommandsRun.load()}}}}});
+    }
     std::string text = std::string("ConanPublicServerImprovements ") + CPSI_VERSION + ", server up " + uptime +
                        (enabled ? "" : ", RUNTIME DISABLED") + "\n";
     text += "Corrupting Curse fix: " + FixState(curseFixOff, buffStartName != 0) + ", " + n(cursePatched) +
@@ -4088,66 +4154,134 @@ std::string CmdPlayers() {
     auto players = OnlinePlayers();
     std::string text =
         std::to_string(players.size()) + " online. Character ID | character | platform name | clan | state | location";
+    Json list = Json::array();
     for (auto &player : players) {
+        Json row = {{"characterId", player.characterId ? std::to_string(player.characterId) : ""},
+                    {"name", player.name},
+                    {"platformName", player.platformName},
+                    {"spawned", player.character != 0}};
         text += "\n" + (player.characterId ? std::to_string(player.characterId) : std::string("-")) + " | " +
                 player.name + " | " + player.platformName + " | ";
         if (!player.character) {
             text += "- | not spawned | -";
+            list.push_back(row);
             continue;
         }
         try {
             auto clan = StableIdMember(player.character, "CharacterGuildStableId");
             text += clan ? std::to_string(clan) : std::string("none");
+            row["clanId"] = clan ? std::to_string(clan) : "";
         } catch (...) {
             text += "?";
         }
         try {
-            text += " | " + CharacterState(player.character);
+            auto state = CharacterState(player.character);
+            text += " | " + state;
+            row["state"] = state;
         } catch (...) {
             text += " | ?";
         }
         try {
-            text += " | " + Coordinates(Location(player.character));
+            auto at = Location(player.character);
+            text += " | " + Coordinates(at);
+            row["location"] = {std::lround(at.x), std::lround(at.y), std::lround(at.z)};
         } catch (...) {
             text += " | ?";
         }
+        list.push_back(row);
     }
+    if (cpsiData)
+        (*cpsiData)["players"] = list;
     return text;
 }
-std::string CmdInventory(const std::vector<std::string> &words) {
-    Need(words, 2, "inventory <player> [backpack|equipment|hotbar]");
-    auto player = FindPlayer(words[1]);
-    auto which = words.size() > 2 ? Lower(words[2]) : std::string("backpack");
-    if (which != "backpack" && which != "equipment" && which != "hotbar")
-        Fail("inventory must be backpack, equipment or hotbar");
-    auto inventory = CharacterInventory(player.character, which);
+// One item as the app shows it: template, stack, durability, armor (ItemFloatStat 4) and transmog look.
+Json ItemJson(uintptr_t item, int slot) {
+    Json row = {{"slot", slot}, {"templateId", BaseTemplate(item)}, {"count", IntStat(item, 1)}};
+    auto maximum = FloatStat(item, 7);
+    if (maximum > 0) {
+        row["durability"] = std::lround(FloatStat(item, 8));
+        row["maxDurability"] = std::lround(maximum);
+    }
+    auto armor = FloatStat(item, 4);
+    if (armor > 0)
+        row["armor"] = std::round(armor * 100) / 100;
+    auto look = IntStat(item, 70);
+    if (look > 0 && look != row["templateId"].get<int>())
+        row["appearance"] = look;
+    return row;
+}
+Json InventoryJson(uintptr_t inventory, int &used, std::string *lines) {
     auto size = InventorySize(inventory);
-    std::string lines;
-    int used = 0;
+    Json items = Json::array();
     for (int slot = 0; slot < size; ++slot) {
         auto item = InventoryItem(inventory, slot);
         if (!item)
             continue;
         ++used;
-        char durability[64]{};
-        auto maximum = FloatStat(item, 7);
-        if (maximum > 0)
-            snprintf(durability, sizeof(durability), ", durability %.0f/%.0f", FloatStat(item, 8), maximum);
-        lines += "\nslot " + std::to_string(slot) + ": template " + std::to_string(BaseTemplate(item)) + " x" +
-                 std::to_string(IntStat(item, 1)) + durability;
+        auto row = ItemJson(item, slot);
+        if (lines) {
+            *lines += "\nslot " + std::to_string(slot) + ": template " + std::to_string(row["templateId"].get<int>()) +
+                      " x" + std::to_string(row["count"].get<int>());
+            if (row.contains("durability"))
+                *lines += ", durability " + std::to_string(row["durability"].get<long>()) + "/" +
+                          std::to_string(row["maxDurability"].get<long>());
+        }
+        items.push_back(std::move(row));
     }
+    return items;
+}
+std::string CmdInventory(const std::vector<std::string> &words) {
+    Need(words, 2, "inventory <player> [backpack|equipment|hotbar|all]");
+    auto player = FindPlayer(words[1]);
+    auto which = words.size() > 2 ? Lower(words[2]) : std::string("backpack");
+    if (which == "all") {
+        // All three in one reply, so the app draws a character's whole inventory from one command.
+        Json data = {{"characterId", std::to_string(player.characterId)}, {"name", player.name}};
+        std::string text = "Inventory of " + Who(player) + ":";
+        for (auto part : {"backpack", "equipment", "hotbar"}) {
+            auto inventory = CharacterInventory(player.character, part);
+            int used = 0;
+            data[part] = InventoryJson(inventory, used, nullptr);
+            auto free = Return<int>(Invoke(inventory, "GetFreeSpaceCount", {}, "IntProperty", 4));
+            data[std::string(part) + "Free"] = free;
+            data[std::string(part) + "Size"] = InventorySize(inventory);
+            text += " " + std::string(part) + " " + std::to_string(used) + " items (" + std::to_string(free) + " free);";
+        }
+        if (cpsiData)
+            *cpsiData = data;
+        return text;
+    }
+    if (which != "backpack" && which != "equipment" && which != "hotbar")
+        Fail("inventory must be backpack, equipment, hotbar or all");
+    auto inventory = CharacterInventory(player.character, which);
+    std::string lines;
+    int used = 0;
+    auto items = InventoryJson(inventory, used, &lines);
     auto free = Return<int>(Invoke(inventory, "GetFreeSpaceCount", {}, "IntProperty", 4));
+    if (cpsiData)
+        *cpsiData = {{"characterId", std::to_string(player.characterId)}, {"name", player.name},
+                     {"inventory", which}, {"freeSlots", free}, {"items", items}};
     return which + " of " + Who(player) + ": " + std::to_string(used) + " items, " + std::to_string(free) +
            " free slots" + lines;
 }
+constexpr double groundSearchHeight = 50000;
 std::string CmdTeleport(const std::vector<std::string> &words) {
-    Need(words, 3, "teleport <player> <x> <y> <z>  or  cpsi teleport <player> <to player>");
+    Need(words, 3, "teleport <player> <x> <y> <z|ground>  or  cpsi teleport <player> <to player>");
     auto player = FindPlayer(words[1]);
     Vector3 target{};
     std::string where;
+    // "ground": the map has no heights, so start high above the spot and let the game snap down to the ground.
+    bool ground = false;
     if (words.size() >= 5) {
-        target = {Coordinate(words[2]), Coordinate(words[3]), Coordinate(words[4])};
-        where = Coordinates(target);
+        ground = Lower(words[4]) == "ground";
+        target = {Coordinate(words[2]), Coordinate(words[3]), ground ? groundSearchHeight : Coordinate(words[4])};
+        if (ground) {
+            char text[80]{};
+            snprintf(text, sizeof(text), "%.0f %.0f (ground)", target.x, target.y);
+            where = text;
+        } else {
+            where = Coordinates(target);
+        }
     } else {
         auto other = FindPlayer(words[2]);
         if (other.character == player.character)
@@ -4160,13 +4294,15 @@ std::string CmdTeleport(const std::vector<std::string> &words) {
            {{"TargetLocation", Triple("Vector", target)},
             {"TargetRotation", Triple("Rotator", {0, 0, 0})},
             {"RunCheatCheck", Bool(false)},
-            {"SnapToGround", Bool(false)},
+            {"SnapToGround", Bool(ground)},
             {"ForceTeleportClients", Bool(true)},
             {"UsePawnRotationInstead", Bool(true)}},
            "", 0);
     auto after = Location(player.character);
     auto distance = std::sqrt((after.x - target.x) * (after.x - target.x) + (after.y - target.y) * (after.y - target.y) +
                               (after.z - target.z) * (after.z - target.z));
+    if (ground)
+        return "Teleported " + Who(player) + " to " + where + "; the game has them at " + Coordinates(after) + ".";
     return "Teleported " + Who(player) + " to " + where +
            (distance < 200 ? std::string(".") : "; the game has them at " + Coordinates(after) + " so far.");
 }
@@ -4257,9 +4393,17 @@ std::string CmdQuests(const std::vector<std::string> &words) {
     std::string text = "Active quest tasks of " + Who(player) + ": " + std::to_string(tasks.size());
     if (BoolMember(component, "bBlockRequestingNPCSpawns"))
         text += " (quest NPC spawn requests are blocked for this player)";
-    for (auto &task : tasks)
+    Json list = Json::array();
+    for (auto &task : tasks) {
+        auto canAdvance = QuestCheck(component, "K2_CanAdvanceTask", task);
+        list.push_back({{"quest", NameText(task.quest)}, {"task", NameText(task.task)}, {"count", task.count},
+                        {"canAdvance", canAdvance}});
         text += "\n" + NameText(task.quest) + " " + NameText(task.task) + ", count " + std::to_string(task.count) +
-                (QuestCheck(component, "K2_CanAdvanceTask", task) ? ", can advance" : ", cannot advance now");
+                (canAdvance ? ", can advance" : ", cannot advance now");
+    }
+    if (cpsiData)
+        *cpsiData = {{"characterId", std::to_string(player.characterId)}, {"name", player.name},
+                     {"npcSpawnsBlocked", BoolMember(component, "bBlockRequestingNPCSpawns")}, {"tasks", list}};
     return text;
 }
 // Advances one active task through the game's AdvanceTask, up to `times` times while it stays active.
@@ -4326,8 +4470,22 @@ std::string CmdJourneys(const std::vector<std::string> &words) {
     auto component = JourneyComponent(player.controller, player.character);
     auto entries = JourneyEntries(component, ReadJourneyLayout(component));
     std::string text = "Journeys of " + Who(player) + ": " + std::to_string(entries.size());
-    for (auto &entry : entries)
+    Json list = Json::array();
+    for (auto &entry : entries) {
         text += "\n" + JourneyLine(component, entry);
+        if (cpsiData) {
+            Json row = {{"journey", NameText(entry.name)}, {"status", JourneyStatus(entry)},
+                        {"step", entry.step}, {"steps", entry.steps}, {"unlocked", entry.unlocked}};
+            if (entry.step < entry.steps) {
+                auto step = CurrentStepName(component, entry.name);
+                if (step.index)
+                    row["currentStep"] = NameText(step);
+            }
+            list.push_back(row);
+        }
+    }
+    if (cpsiData)
+        *cpsiData = {{"characterId", std::to_string(player.characterId)}, {"name", player.name}, {"journeys", list}};
     return text;
 }
 // Completes the journey's current step, or every remaining step, one game call at a time, each read back. Stops
@@ -4381,19 +4539,935 @@ std::string CmdJourneyComplete(const std::vector<std::string> &words, bool whole
     return text;
 }
 
+// World events running now, from the event manager (BP_EventManager_C): ActiveEventNames and CooldownEventNames.
+std::vector<std::string> EventNames(uintptr_t manager, const char *member) {
+    auto field = Member(manager, member);
+    if (field.type != "ArrayProperty" || field.size != 16)
+        Fail(std::string("event_names_layout_not_approved:") + member);
+    auto data = Get<uintptr_t>(manager + field.offset);
+    auto count = Get<int32_t>(manager + field.offset + 8);
+    if (count < 0 || count > 256 || (count && !data))
+        Fail("event_names_out_of_range");
+    std::vector<std::string> names;
+    for (int32_t i = 0; i < count; ++i) {
+        auto name = NameString(ReadName(data + 8 * static_cast<uintptr_t>(i)));
+        if (!name.empty() && name != "None")
+            names.push_back(name);
+    }
+    return names;
+}
+std::string CmdEvents() {
+    uintptr_t manager = 0;
+    if (worldEventsManager.object)
+        try {
+            manager = ResolveTarget(worldEventsManager);
+        } catch (...) {
+        }
+    if (!manager) {
+        std::vector<uintptr_t> found;
+        std::map<uintptr_t, bool> isManagerClass;
+        Snapshot([&](uintptr_t object, uintptr_t klass, uint32_t flags, Handle) {
+            if (flags & (0x10 | 0x20))
+                return;
+            auto known = isManagerClass.find(klass);
+            if (known == isManagerClass.end())
+                known = isManagerClass.emplace(klass, ObjectName(klass) == "BP_EventManager_C").first;
+            if (known->second)
+                found.push_back(object);
+        });
+        if (found.size() != 1)
+            return found.empty() ? "No event manager in this world yet." : "More than one event manager; not read.";
+        manager = found[0];
+    }
+    auto active = EventNames(manager, "ActiveEventNames");
+    auto cooling = EventNames(manager, "CooldownEventNames");
+    if (cpsiData)
+        *cpsiData = {{"active", active}, {"cooldown", cooling}};
+    std::string text = "World events running: " + std::to_string(active.size());
+    for (auto &name : active)
+        text += "\n" + name;
+    text += "\nCooling down: " + std::to_string(cooling.size());
+    for (auto &name : cooling)
+        text += "\n" + name;
+    return text;
+}
+// ---- Character sheet (cpsi character) ----
+// Calls a reflected function whose result is a numeric output parameter (Blueprint functions such as GetArmor return
+// that way) and reads it by name. Read-only functions only.
+double OutCall(uintptr_t target, const std::string &function, const std::string &output) {
+    invokeAllowsNumericOut = true;
+    Result result;
+    try {
+        result = Invoke(target, function, {}, "", 0, true);
+    } catch (...) {
+        invokeAllowsNumericOut = false;
+        throw;
+    }
+    invokeAllowsNumericOut = false;
+    for (auto &p : result.function.parameters)
+        if (_stricmp(p.name.c_str(), output.c_str()) == 0) {
+            auto at = result.bytes.data() + p.offset;
+            if (p.type == "DoubleProperty" && p.size == 8) {
+                double v;
+                memcpy(&v, at, 8);
+                return v;
+            }
+            if (p.type == "FloatProperty" && p.size == 4) {
+                float v;
+                memcpy(&v, at, 4);
+                return v;
+            }
+            if (p.type == "IntProperty" && p.size == 4) {
+                int v;
+                memcpy(&v, at, 4);
+                return v;
+            }
+            if ((p.type == "ByteProperty" || p.type == "BoolProperty") && p.size == 1)
+                return *at;
+            Fail("output_type_not_supported:" + p.type);
+        }
+    Fail("output_not_found:" + output);
+}
+// Every character stat the game has, by its enum name, through ConanCharacter.GetIntStat / GetFloatStat(statID, Mode).
+Json CharacterStats(uintptr_t character, bool floats, int mode) {
+    auto function = floats ? "GetFloatStat" : "GetIntStat";
+    auto fn = FindFunction(Get<uintptr_t>(character + 0x10), function);
+    const Property *statParameter = nullptr;
+    for (auto &p : fn.parameters)
+        if (_stricmp(p.name.c_str(), "statID") == 0)
+            statParameter = &p;
+    if (!statParameter || statParameter->size != 1)
+        Fail("stat_parameter_schema_mismatch");
+    Json stats = Json::object();
+    for (auto &[name, value] : Enumerators(*statParameter)) {
+        if (value < 0 || value > 254 || name.find("MAX") != std::string::npos || name.find("Count") != std::string::npos)
+            continue;
+        try {
+            auto result = Invoke(character, function,
+                                 {{"statID", Value(statParameter->type, static_cast<uint64_t>(value), 1)},
+                                  {"Mode", Byte(mode)}},
+                                 floats ? "FloatProperty" : "IntProperty", 4, true);
+            auto key = name.substr(name.rfind(':') == std::string::npos ? 0 : name.rfind(':') + 1);
+            if (floats) {
+                auto v = Return<float>(result);
+                if (std::isfinite(v))
+                    stats[key] = std::round(v * 100) / 100;
+            } else {
+                stats[key] = Return<int>(result);
+            }
+        } catch (...) {
+        }
+    }
+    return stats;
+}
+std::string CmdCharacter(const std::vector<std::string> &words) {
+    Need(words, 2, "character <player> [mode]");
+    auto player = FindPlayer(words[1]);
+    int mode = words.size() > 2 ? std::stoi(words[2]) : 0;
+    auto character = player.character;
+    Ref(character, true);
+    Json data = {{"characterId", std::to_string(player.characterId)}, {"name", player.name}, {"mode", mode}};
+    data["int"] = CharacterStats(character, false, mode);
+    data["float"] = CharacterStats(character, true, mode);
+    // The game's own combat numbers (the Blueprint functions its character sheet uses).
+    Json combat = Json::object(), errors = Json::object();
+    auto read = [&](const char *key, auto &&get) {
+        try {
+            auto v = get();
+            if (std::isfinite(v))
+                combat[key] = std::round(v * 100) / 100;
+        } catch (const std::exception &e) {
+            errors[key] = e.what();
+        }
+    };
+    read("armor", [&] { return OutCall(character, "GetArmor", "Total Armor"); });
+    read("bonusArmor", [&] { return OutCall(character, "GetBonusArmor", "BonusArmor"); });
+    read("armorWeight", [&] { return OutCall(character, "GetArmorWeight", "ArmorWeight"); });
+    read("bonusDamageMelee", [&] {
+        return Return<double>(Invoke(character, "GetBonusDamageMelee", {}, "DoubleProperty", 8, true));
+    });
+    read("bonusDamageRanged", [&] {
+        return Return<double>(Invoke(character, "GetBonusDamageRanged", {}, "DoubleProperty", 8, true));
+    });
+    read("staminaRegen", [&] { return Return<float>(Invoke(character, "GetStaminaRegen", {}, "FloatProperty", 4, true)); });
+    read("encumbranceSpeed", [&] { return OutCall(character, "GetEncumbranceSpeedMultiplier", "Out Speed"); });
+    data["combat"] = combat;
+    if (!errors.empty())
+        data["errors"] = errors;
+    try {
+        data["level"] = Return<int>(Invoke(Progression(character), "GetLevel", {}, "IntProperty", 4));
+    } catch (...) {
+    }
+    if (cpsiData)
+        *cpsiData = data;
+    std::string text = "Character sheet of " + Who(player) + " (mode " + std::to_string(mode) + "):";
+    for (auto &[key, value] : combat.items())
+        text += "\n" + key + " " + value.dump();
+    for (auto part : {"int", "float"})
+        for (auto &[key, value] : data[part].items())
+            text += "\n" + std::string(part) + " " + key + " " + value.dump();
+    return text;
+}
+// ---- Container contents by owner (cpsi containers) ----
+// Every placeable (chests, vaults, crafting stations) carries its owner's stable ID (OwnerStableId: the clan ID, or
+// the character ID for personal builds; the game database's buildings.owner_id). Its items are in the ItemInventory
+// objects its members point at (PlaceableInventory, CraftingIngredientsInventory, ThrallInventory, ...).
+// Reading every slot of a big clan's containers is thousands of game calls, so a count runs as a job: the start lists
+// the containers, then Drain reads them a few milliseconds per tick. Read-only. Game thread only.
+bool ClassChainHas(uintptr_t klass, const char *name) {
+    std::set<uintptr_t> seen;
+    for (auto k = klass; k && seen.size() < 64 && seen.insert(k).second; k = Get<uintptr_t>(k + 0x40))
+        if (ObjectName(k) == name)
+            return true;
+    return false;
+}
+struct ContainerCount {
+    Handle placeable;
+    std::string name, kind;
+    int templateId{};
+    Vector3 at{};
+    Json items = Json::array(); // {templateId, count, compartment}
+    bool read{}, gone{};
+};
+// Per class, once: is it a placeable, and where is its owner ID. Each object then costs one read.
+// What a class is to an owner scan: a placeable (OwnerStableId) or a follower's thrall component (OwnerUniqueID,
+// a pointer to a small ID object, and the thrall row inside ThrallInfo).
+struct OwnedClass {
+    int placeableOwner{-1};
+    int followerOwner{-1};
+    int followerInfo{-1};
+};
+// A thrall, pet or mount: an NPC whose BP_ThrallComponent_C names its owner.
+struct FollowerCount {
+    Handle component;
+    std::string kind, type, category;
+    Vector3 at{};
+    bool read{}, gone{};
+};
+struct ContainerJob {
+    uint32_t id{};
+    int64_t ownerId{};
+    // Finding the owner's placeables walks the whole object table (about 0.8 s on a small world), so it is
+    // sliced like the reads: scanNext is the next object slot, scanTotal the table size when last seen.
+    bool scanning{true};
+    int scanNext{}, scanTotal{};
+    std::unordered_map<uintptr_t, OwnedClass> classes;
+    std::string ownerError, followerError;
+    std::vector<ContainerCount> containers;
+    std::vector<FollowerCount> followers;
+    size_t next{}, nextFollower{};
+    uint64_t startedMs{}, finishedMs{}, stacks{};
+    double workMs{};
+    std::string error;
+    bool done() const { return finishedMs != 0; }
+};
+std::string ContainerKind(const std::string &className) {
+    auto kind = className;
+    if (kind.rfind("BP_PL_", 0) == 0)
+        kind = kind.substr(6);
+    if (kind.size() > 2 && kind.compare(kind.size() - 2, 2, "_C") == 0)
+        kind.resize(kind.size() - 2);
+    return kind;
+}
+OwnedClass OwnedClassOf(uintptr_t object, uintptr_t klass, std::string &followerError) {
+    OwnedClass entry;
+    if (ClassChainHas(klass, "PlaceableBase")) {
+        try {
+            StableIdMember(object, "OwnerStableId");
+            entry.placeableOwner = Member(object, "OwnerStableId").offset;
+        } catch (...) {
+        }
+        return entry;
+    }
+    if (!ClassChainHas(klass, "BP_ThrallComponent_C"))
+        return entry;
+    try {
+        auto field = Member(object, "OwnerUniqueID");
+        if (field.type == "ObjectProperty" && field.size == 8 && field.arrayDim == 1)
+            entry.followerOwner = field.offset;
+        else if (followerError.empty())
+            followerError = "OwnerUniqueID is a " + field.type;
+    } catch (const std::exception &e) {
+        if (followerError.empty())
+            followerError = std::string("OwnerUniqueID: ") + e.what();
+    }
+    try {
+        auto info = Member(object, "ThrallInfo");
+        if (info.type == "StructProperty")
+            for (auto &field : Fields(Get<uintptr_t>(info.address + 0x70)))
+                if (field.type == "NameProperty" && field.size == 8) {
+                    entry.followerInfo = info.offset + field.offset;
+                    break;
+                }
+    } catch (...) {
+    }
+    return entry;
+}
+// A thrall's owner: OwnerUniqueID points at a small ID object whose 64-bit integer is the clan or character ID.
+// The integer's offset is found once per ID class.
+std::unordered_map<uintptr_t, int> followerIdOffsets;
+int64_t FollowerOwnerId(uintptr_t component, int pointerOffset, std::string &error) {
+    uintptr_t id{};
+    if (!Read(component + pointerOffset, &id, sizeof(id)) || !id)
+        return 0;
+    uintptr_t klass{};
+    if (!Read(id + 0x10, &klass, sizeof(klass)) || !klass)
+        return 0;
+    auto known = followerIdOffsets.find(klass);
+    if (known == followerIdOffsets.end()) {
+        int offset = -1;
+        std::string layout;
+        try {
+            for (auto k = klass; k && offset < 0; k = Get<uintptr_t>(k + 0x40))
+                for (auto &field : Fields(k)) {
+                    layout += field.name + ":" + field.type + "@" + std::to_string(field.offset) + " ";
+                    if ((field.type == "Int64Property" || field.type == "UInt64Property") && field.size == 8) {
+                        offset = field.offset;
+                        break;
+                    }
+                }
+        } catch (...) {
+        }
+        if (offset < 0 && error.empty())
+            error = "no 64-bit ID in " + ObjectName(klass) + ": " + layout;
+        known = followerIdOffsets.emplace(klass, offset).first;
+    }
+    int64_t owner{};
+    if (known->second < 0 || !Read(id + known->second, &owner, sizeof(owner)))
+        return 0;
+    return owner;
+}
+std::string FollowerCategory(const std::string &kind) {
+    auto lower = Lower(kind);
+    if (lower.find("mount") != std::string::npos)
+        return "Mount";
+    if (lower.find("humanoid") != std::string::npos || lower.find("thrall") != std::string::npos ||
+        lower.find("golem") != std::string::npos || lower.find("companion") != std::string::npos)
+        return "Thrall";
+    return "Pet";
+}
+constexpr int containerScanSlice = 2048;
+void ScanContainerSlice(ContainerJob &job) {
+    auto end = job.scanNext + containerScanSlice;
+    job.scanTotal = SnapshotRange(job.scanNext, end, [&](uintptr_t object, uintptr_t klass, uint32_t flags,
+                                                         Handle handle) {
+        if (flags & (0x10 | 0x20))
+            return;
+        auto known = job.classes.find(klass);
+        if (known == job.classes.end())
+            known = job.classes.emplace(klass, OwnedClassOf(object, klass, job.followerError)).first;
+        auto &entry = known->second;
+        if (entry.placeableOwner >= 0) {
+            int64_t owner{};
+            if (!Read(object + entry.placeableOwner, &owner, sizeof(owner)) || owner != job.ownerId)
+                return;
+            ContainerCount container;
+            container.placeable = handle;
+            container.kind = ContainerKind(ObjectName(klass));
+            job.containers.push_back(std::move(container));
+        } else if (entry.followerOwner >= 0) {
+            if (FollowerOwnerId(object, entry.followerOwner, job.followerError) != job.ownerId)
+                return;
+            FollowerCount follower;
+            follower.component = handle;
+            if (entry.followerInfo >= 0) {
+                RawName row{};
+                if (Read(object + entry.followerInfo, &row, sizeof(row)) && row.index)
+                    follower.type = NameString(row);
+            }
+            job.followers.push_back(std::move(follower));
+        }
+    });
+    job.scanNext = end;
+    if (job.scanNext >= job.scanTotal) {
+        job.scanning = false;
+        job.classes.clear();
+    }
+}
+// Places a follower: its NPC (the component's outer), class and location.
+void ReadFollower(FollowerCount &follower) {
+    try {
+        auto component = Resolve(follower.component);
+        auto actor = Get<uintptr_t>(component + 0x20);
+        Ref(actor, true);
+        follower.kind = ContainerKind(ObjectName(Get<uintptr_t>(actor + 0x10)));
+        if (follower.kind.rfind("BP_", 0) == 0)
+            follower.kind = follower.kind.substr(3);
+        follower.category = FollowerCategory(follower.kind + " " + follower.type);
+        try {
+            follower.at = Location(actor);
+        } catch (...) {
+        }
+        follower.read = true;
+    } catch (...) {
+        follower.gone = true;
+    }
+}
+std::deque<ContainerJob> containerJobs;
+uint32_t nextContainerJob = 0;
+constexpr double containerTickBudgetMs = 4.0;
+double MillisecondsSince(LARGE_INTEGER start) {
+    LARGE_INTEGER now{}, frequency{};
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&frequency);
+    return 1000.0 * static_cast<double>(now.QuadPart - start.QuadPart) / static_cast<double>(frequency.QuadPart);
+}
+// The item inventories a placeable holds, by the member that points at each.
+std::vector<std::pair<std::string, uintptr_t>> PlaceableInventories(uintptr_t placeable) {
+    auto inventoryClass = Class("ItemInventory");
+    std::vector<std::pair<std::string, uintptr_t>> found;
+    std::set<uintptr_t> seen, classes;
+    for (auto k = Get<uintptr_t>(placeable + 0x10); k && classes.size() < 64 && classes.insert(k).second;
+         k = Get<uintptr_t>(k + 0x40))
+        for (auto &p : Fields(k)) {
+            if (p.type != "ObjectProperty" || p.size != 8 || p.arrayDim != 1)
+                continue;
+            auto value = Get<uintptr_t>(placeable + p.offset);
+            if (!value || !seen.insert(value).second)
+                continue;
+            try {
+                Ref(value, true);
+                if (ClassIs(Get<uintptr_t>(value + 0x10), inventoryClass))
+                    found.push_back({p.name, value});
+            } catch (...) {
+            }
+        }
+    return found;
+}
+int PlaceableTemplateId(uintptr_t placeable) {
+    for (auto name : {"PlaceableTemplateId", "TemplateId", "TemplateID", "m_TemplateId"})
+        try {
+            auto field = Member(placeable, name);
+            if (field.type == "IntProperty" && field.size == 4)
+                return Get<int>(placeable + field.offset);
+        } catch (...) {
+        }
+    return 0;
+}
+void ReadContainer(ContainerCount &container, uint64_t &stacks) {
+    uintptr_t placeable{};
+    try {
+        placeable = Resolve(container.placeable);
+    } catch (...) {
+        container.gone = true;
+        return;
+    }
+    try {
+        container.at = Location(placeable);
+    } catch (...) {
+    }
+    container.name = ObjectName(placeable);
+    container.templateId = PlaceableTemplateId(placeable);
+    for (auto &[compartment, inventory] : PlaceableInventories(placeable)) {
+        int size = 0;
+        try {
+            size = InventorySize(inventory);
+        } catch (...) {
+            continue;
+        }
+        for (int slot = 0; slot < size; ++slot) {
+            auto item = InventoryItem(inventory, slot);
+            if (!item)
+                continue;
+            container.items.push_back(
+                {{"templateId", BaseTemplate(item)}, {"count", IntStat(item, 1)}, {"compartment", compartment}});
+            ++stacks;
+        }
+    }
+}
+void ContainerJobsTick() {
+    LARGE_INTEGER start{};
+    QueryPerformanceCounter(&start);
+    for (auto &job : containerJobs) {
+        if (job.done())
+            continue;
+        while (job.scanning && MillisecondsSince(start) < containerTickBudgetMs)
+            ScanContainerSlice(job);
+        while (!job.scanning && job.next < job.containers.size() &&
+               MillisecondsSince(start) < containerTickBudgetMs) {
+            auto &container = job.containers[job.next++];
+            try {
+                ReadContainer(container, job.stacks);
+                container.read = true;
+            } catch (const std::exception &e) {
+                container.gone = true;
+                if (job.error.empty())
+                    job.error = e.what();
+            }
+        }
+        while (!job.scanning && job.next >= job.containers.size() && job.nextFollower < job.followers.size() &&
+               MillisecondsSince(start) < containerTickBudgetMs)
+            ReadFollower(job.followers[job.nextFollower++]);
+        job.workMs += MillisecondsSince(start);
+        if (!job.scanning && job.next >= job.containers.size() && job.nextFollower >= job.followers.size())
+            job.finishedMs = GetTickCount64();
+        return; // one job's slice a tick
+    }
+}
+Json ContainerJobJson(const ContainerJob &job, bool detail) {
+    std::map<int, std::pair<int64_t, int>> totals; // template -> count, stacks
+    int gone = 0;
+    Json containers = Json::array();
+    for (auto &container : job.containers) {
+        if (container.gone)
+            ++gone;
+        for (auto &item : container.items) {
+            auto &total = totals[item["templateId"].get<int>()];
+            total.first += item["count"].get<int>();
+            ++total.second;
+        }
+        if (detail && container.read && !container.gone)
+            containers.push_back({{"name", container.name},
+                                  {"kind", container.kind},
+                                  {"templateId", container.templateId},
+                                  {"location", {std::lround(container.at.x), std::lround(container.at.y),
+                                                std::lround(container.at.z)}},
+                                  {"items", container.items}});
+    }
+    Json list = Json::array();
+    for (auto &[templateId, total] : totals)
+        list.push_back({{"templateId", templateId}, {"count", total.first}, {"stacks", total.second}});
+    Json answer = {{"job", job.id},
+                   {"ownerId", std::to_string(job.ownerId)},
+                   {"done", job.done()},
+                   {"containers", job.containers.size()},
+                   {"read", job.next},
+                   {"gone", gone},
+                   {"stacks", job.stacks},
+                   {"workMs", std::lround(job.workMs)},
+                   {"scanning", job.scanning},
+                   {"scanned", job.scanTotal ? std::min(1.0, double(job.scanNext) / job.scanTotal) : 0.0},
+                   {"totals", list}};
+    if (detail)
+        answer["list"] = containers;
+    Json followers = Json::array();
+    for (auto &follower : job.followers)
+        if (follower.read)
+            followers.push_back({{"kind", follower.kind},
+                                 {"type", follower.type},
+                                 {"category", follower.category},
+                                 {"location", {std::lround(follower.at.x), std::lround(follower.at.y),
+                                               std::lround(follower.at.z)}}});
+    answer["followers"] = followers;
+    if (job.error.empty() && job.containers.empty() && !job.ownerError.empty())
+        answer["firstError"] = "couldn't read placeable owners: " + job.ownerError;
+    if (!job.error.empty())
+        answer["firstError"] = job.error;
+    if (!job.followerError.empty())
+        answer["followerError"] = job.followerError;
+    return answer;
+}
+std::string ContainerJobText(const ContainerJob &job) {
+    auto data = ContainerJobJson(job, false);
+    if (job.scanning)
+        return "Finding the containers of " + std::to_string(job.ownerId) + " (job " + std::to_string(job.id) +
+               "): " + std::to_string(job.containers.size()) + " so far. Ask again with: cpsi containers result " +
+               std::to_string(job.id);
+    if (!job.done())
+        return "Counting the containers of " + std::to_string(job.ownerId) + " (job " + std::to_string(job.id) +
+               "): " + std::to_string(job.next) + " of " + std::to_string(job.containers.size()) +
+               " read. Ask again with: cpsi containers result " + std::to_string(job.id);
+    if (job.containers.empty() && job.followers.empty())
+        return "Owner " + std::to_string(job.ownerId) + " has no placeables in the world" +
+               (job.error.empty() ? std::string(".") : " (" + job.error + ").");
+    auto totals = data["totals"];
+    std::vector<Json> sorted(totals.begin(), totals.end());
+    std::sort(sorted.begin(), sorted.end(),
+              [](const Json &a, const Json &b) { return a["count"].get<int64_t>() > b["count"].get<int64_t>(); });
+    std::string text = "Owner " + std::to_string(job.ownerId) + ": " + std::to_string(job.containers.size()) +
+                       " containers, " + std::to_string(job.stacks) + " stacks, " + std::to_string(sorted.size()) +
+                       " item types, " + std::to_string(job.followers.size()) + " followers (job " +
+                       std::to_string(job.id) + ")";
+    for (size_t i = 0; i < sorted.size() && i < 25; ++i)
+        text += "\ntemplate " + std::to_string(sorted[i]["templateId"].get<int>()) + " x" +
+                std::to_string(sorted[i]["count"].get<int64_t>()) + " in " +
+                std::to_string(sorted[i]["stacks"].get<int>()) + " stacks";
+    if (sorted.size() > 25)
+        text += "\n... " + std::to_string(sorted.size() - 25) + " more (cpsi json containers result " +
+                std::to_string(job.id) + " has them all, with each container)";
+    return text;
+}
+std::string CmdContainers(const std::vector<std::string> &words) {
+    Need(words, 2, "containers <clan or character id>  |  containers result <job> [list]");
+    if (Lower(words[1]) == "result") {
+        Need(words, 3, "containers result <job> [list]");
+        auto id = static_cast<uint32_t>(PositiveInt(words[2], "job", INT32_MAX));
+        // Totals and followers by default; "list" adds every container with its items, which for a big clan is
+        // thousands of stacks, so it is only sent when asked for.
+        bool list = words.size() > 3 && Lower(words[3]) == "list";
+        for (auto &job : containerJobs)
+            if (job.id == id) {
+                if (cpsiData)
+                    *cpsiData = ContainerJobJson(job, list);
+                return ContainerJobText(job);
+            }
+        Fail("no job " + words[2] + " (only the last 8 are kept)");
+    }
+    char *end{};
+    auto ownerId = strtoll(words[1].c_str(), &end, 10);
+    if (words[1].empty() || *end || ownerId < 1)
+        Fail("the owner must be a clan ID or a character ID");
+    for (auto &job : containerJobs)
+        if (job.ownerId == ownerId && !job.done()) {
+            if (cpsiData)
+                *cpsiData = ContainerJobJson(job, false);
+            return ContainerJobText(job);
+        }
+    ContainerJob job;
+    job.id = ++nextContainerJob;
+    job.ownerId = ownerId;
+    job.startedMs = GetTickCount64();
+    containerJobs.push_back(std::move(job));
+    while (containerJobs.size() > 8)
+        containerJobs.pop_front();
+    auto &added = containerJobs.back();
+    if (cpsiData)
+        *cpsiData = ContainerJobJson(added, false);
+    return "Counting the containers of " + std::to_string(ownerId) + " (job " + std::to_string(added.id) +
+           "). Ask for it with: cpsi containers result " + std::to_string(added.id);
+}
+// Does the player know a feat or recipe? Read-only.
+std::string CmdKnows(const std::vector<std::string> &words) {
+    Need(words, 4, "knows <player> feat|recipe <id>");
+    auto player = FindPlayer(words[1]);
+    auto kind = Lower(words[2]);
+    if (kind != "feat" && kind != "recipe")
+        Fail("say feat or recipe");
+    auto id = PositiveInt(words[3], "id", INT32_MAX);
+    auto known = kind == "feat" ? FeatKnown(Progression(player.character), id)
+                                : RecipeKnown(RecipeBook(player.character), id);
+    if (cpsiData)
+        *cpsiData = {{"characterId", std::to_string(player.characterId)}, {"kind", kind}, {"id", id}, {"known", known}};
+    return Who(player) + (known ? " knows " : " does not know ") + kind + " " + std::to_string(id) + ".";
+}
+void ApplyAppearance(uintptr_t item, int appearance);
+// Sets the look of one backpack item (armor or weapon) to another item's, through the game's own visual check.
+std::string CmdSetTransmog(const std::vector<std::string> &words) {
+    Need(words, 4, "settransmog <player> <backpack slot> <appearance template id>");
+    auto player = FindPlayer(words[1]);
+    auto slot = std::stoi(words[2]);
+    if (slot < 0 || slot > 1000)
+        Fail("slot out of range");
+    auto appearance = PositiveInt(words[3], "appearance template id", INT32_MAX);
+    if (!fullIntSetter)
+        Fail("the appearance setter is unavailable on this build");
+    auto inventory = CharacterInventory(player.character, "backpack");
+    if (slot >= InventorySize(inventory))
+        Fail("slot out of range");
+    auto item = InventoryItem(inventory, slot);
+    if (!item)
+        Fail("backpack slot " + std::to_string(slot) + " is empty");
+    auto before = IntStat(item, 70);
+    ApplyAppearance(item, appearance);
+    return "Set the look of " + Who(player) + "'s backpack slot " + std::to_string(slot) + " (template " +
+           std::to_string(BaseTemplate(item)) + ") from " + std::to_string(before) + " to " + std::to_string(appearance) +
+           ".";
+}
+// ---------- live edits (Edits group, plus freeze in PlayerHelp) ----------
+// A clan's in-memory Guild object, found by its database ID (m_GuildStableId = guilds.guildId). The game keeps
+// every clan loaded, so offline clans are found too.
+uintptr_t FindGuild(int64_t clanId) {
+    auto guildClass = Class("Guild");
+    std::vector<uintptr_t> candidates;
+    std::map<uintptr_t, bool> isGuild;
+    Snapshot([&](uintptr_t object, uintptr_t klass, uint32_t flags, Handle) {
+        if (flags & (0x10 | 0x20))
+            return;
+        auto known = isGuild.find(klass);
+        if (known == isGuild.end())
+            known = isGuild.emplace(klass, ClassIs(klass, guildClass)).first;
+        if (known->second)
+            candidates.push_back(object);
+    });
+    std::vector<uintptr_t> found;
+    for (auto guild : candidates)
+        try {
+            Ref(guild, true);
+            if (StableIdMember(guild, "m_GuildStableId") == clanId)
+                found.push_back(guild);
+        } catch (...) {
+        }
+    if (found.empty())
+        Fail("no clan " + std::to_string(clanId) + " is loaded in the game");
+    if (found.size() > 1)
+        Fail("more than one clan object has ID " + std::to_string(clanId) + "; not changed");
+    return found[0];
+}
+int64_t ClanId(const std::string &text) {
+    char *end{};
+    auto value = strtoll(text.c_str(), &end, 10);
+    if (text.empty() || *end || value < 1)
+        Fail("the clan ID must be a positive whole number");
+    return value;
+}
+// The rest of the words from `from`, as one name: printable, no quotes, 1 to `longest` characters.
+std::string NameFrom(const std::vector<std::string> &words, size_t from, size_t longest) {
+    std::string name;
+    for (size_t i = from; i < words.size(); ++i)
+        name += (i == from ? "" : " ") + words[i];
+    auto wide = WideText(name);
+    auto length = wide.size() - 1; // WideText ends with a terminator
+    if (length == 0 || length > longest)
+        Fail("the name must be 1 to " + std::to_string(longest) + " characters");
+    for (size_t i = 0; i < length; ++i)
+        if (auto c = wide[i]; c < 32 || c == L'"' || c == 127)
+            Fail("the name has a character that isn't allowed");
+    return name;
+}
+// Replaces a reflected FString member with a copy made by the game's own FString, freeing the old text with
+// the game's FMemory::Free, so the game can later grow or free it as its own.
+void SetStringMember(uintptr_t object, const std::string &member, const std::string &value) {
+    auto field = Member(object, member);
+    if (field.type != "StrProperty" || field.size != 16 || field.arrayDim != 1)
+        Fail("member_is_not_string:" + member);
+    if (!rcon.makeString || !rcon.gameFree)
+        Fail("game_string_functions_unavailable");
+    auto wide = WideText(value);
+    alignas(16) unsigned char built[16]{};
+    rcon.makeString(built, wide.data());
+    auto address = reinterpret_cast<unsigned char *>(object + field.offset);
+    unsigned char old[16];
+    memcpy(old, address, 16);
+    memcpy(address, built, 16);
+    if (auto oldData = *reinterpret_cast<void **>(old))
+        rcon.gameFree(oldData);
+}
+// Asks the game to save a character soon, as the game's own forced rename does after it renames someone
+// (ServerForcedRenameCharacter_Implementation calls the character's ActorPersistenceComponent at vtable+0x510 with
+// true and 5.0, reaching the component through the pointer the character caches at +0x1658, m_ActorPersistence).
+// Without it a rename waits for the periodic save, and a relog before then loads the old name. Returns false when
+// anything about the layout differs from build 27518758, without calling anything.
+// Returns an empty string when the save was requested, otherwise why not.
+std::string SaveCharacterSoon(uintptr_t character) {
+    constexpr size_t cachedComponent = 0x1658, requestSave = 0x510;
+    try {
+        auto field = Member(character, "m_ActorPersistence");
+        if (field.offset != cachedComponent) {
+            char text[64]{};
+            snprintf(text, sizeof(text), "m_ActorPersistence is at 0x%llx", static_cast<unsigned long long>(field.offset));
+            return text;
+        }
+        auto component = PointerMember(character, "m_ActorPersistence");
+        if (!component)
+            return "no persistence component";
+        // The class is in /Script/UE4Dreamworld, which the class table doesn't load: check the chain by name.
+        bool persistence = false;
+        std::set<uintptr_t> seen;
+        for (auto klass = Get<uintptr_t>(component + 0x10); klass && seen.size() < 64 && seen.insert(klass).second;
+             klass = Get<uintptr_t>(klass + 0x40))
+            if (ObjectName(klass) == "ActorPersistenceComponent" &&
+                ObjectName(Get<uintptr_t>(klass + 0x20)) == "/Script/UE4Dreamworld") {
+                persistence = true;
+                break;
+            }
+        if (!persistence)
+            return "the component isn't an ActorPersistenceComponent";
+        using RequestSave = void (*)(uintptr_t, bool, float);
+        auto call = Get<RequestSave>(Get<uintptr_t>(component) + requestSave);
+        call(component, true, 5.0f);
+        return {};
+    } catch (const std::exception &error) {
+        return error.what();
+    } catch (...) {
+        return "unknown failure";
+    }
+}
+// Characters renamed by renamecharacter since the server started. A game client writes the sender name into its own
+// chat lines (ChatRpcData.userName), using the name it was given at join, and the server passes it on as sent; so a
+// player renamed live keeps the old name in chat until they relog. Their chat lines get the name the server holds.
+// Keyed by character object: if the address is reused, the line still gets that character's own server name.
+// Game thread only.
+std::set<uintptr_t> renamedCharacters;
+void UseServerChatName(uintptr_t controller, uintptr_t parameters) {
+    constexpr size_t userName = 72; // checked by ValidateChatLayout
+    auto character = PointerMember(controller, "Character");
+    if (!character || !renamedCharacters.count(character))
+        return;
+    auto name = CharacterName(character);
+    if (name.empty() || !rcon.makeString || !rcon.gameFree)
+        return;
+    auto field = reinterpret_cast<unsigned char *>(parameters + userName);
+    uintptr_t data{};
+    int32_t count{};
+    memcpy(&data, field, 8);
+    memcpy(&count, field + 8, 4);
+    if (data && count > 1 && count <= 256) {
+        std::wstring sent(static_cast<size_t>(count - 1), L'\0');
+        if (Read(data, sent.data(), sent.size() * sizeof(wchar_t)) && Utf8(sent) == name)
+            return;
+    }
+    auto wide = WideText(name);
+    alignas(16) unsigned char built[16]{};
+    rcon.makeString(built, wide.data());
+    memcpy(field, built, 16);
+    if (data)
+        rcon.gameFree(reinterpret_cast<void *>(data));
+}
+// A renamed player's own game keeps the old name in places (their own chat lines) until they rejoin, so after a
+// rename they get a message box and are kicked a few seconds later, after the game has saved the new name. The
+// kick goes through the game's own KickPlayer, as the account rescue's does. The controller is kept as a handle, so
+// if the player leaves first nothing else is kicked. Game thread only.
+struct RenameKick {
+    Handle controller;
+    std::string name;
+    uint64_t at{};
+};
+std::deque<RenameKick> renameKicks;
+constexpr uint64_t renameKickDelayMs = 8000; // after the 5 s save the rename asks for
+void RenameKickTick() {
+    auto now = GetTickCount64();
+    while (!renameKicks.empty() && now >= renameKicks.front().at) {
+        auto pending = std::move(renameKicks.front());
+        renameKicks.pop_front();
+        try {
+            auto controller = Resolve(pending.controller);
+            uintptr_t gameSession = 0;
+            ValidatedBattlEyeInstance(&gameSession);
+            if (!sessionKickSlot)
+                Fail("kick_slot_unknown");
+            auto kick = reinterpret_cast<KickPlayerFn>(Get<uintptr_t>(Get<uintptr_t>(gameSession) + sessionKickSlot));
+            if (!InExecutableSection(reinterpret_cast<uintptr_t>(kick), true))
+                Fail("kick_outside_code");
+            OwnedText reason("Your character was renamed to " + pending.name + ". Please rejoin.");
+            kick(reinterpret_cast<void *>(gameSession), reinterpret_cast<void *>(controller), reason.bytes.data());
+            LogRuntime("Rename kick done: " + pending.name);
+        } catch (const std::exception &e) {
+            LogRuntime("Rename kick dropped (" + pending.name + "): " + e.what());
+        }
+    }
+}
+std::string CmdRenameCharacter(const std::vector<std::string> &words) {
+    Need(words, 3, "renamecharacter <player> <new name>");
+    auto player = FindPlayer(words[1]);
+    auto name = NameFrom(words, 2, 32);
+    auto before = Who(player);
+    {
+        OwnedText text(name);
+        Value argument("TextProperty", 0, 16, {}, std::vector<unsigned char>(text.bytes.begin(), text.bytes.end()));
+        Invoke(player.character, "SetCharacterName", {{"Name", argument}}, "", 0);
+        text.kept = true;
+    }
+    auto after = CharacterName(player.character);
+    if (after != name)
+        Fail("the game still calls them '" + after + "'");
+    renamedCharacters.insert(player.character);
+    auto why = SaveCharacterSoon(player.character);
+    auto saving = why.empty();
+    if (cpsiData)
+        *cpsiData = {{"characterId", std::to_string(player.characterId)},
+                     {"name", after},
+                     {"saved", saving ? "soon" : "periodic"}};
+    // Their own game shows the new name everywhere only after they rejoin: tell them, then kick.
+    std::string kicked;
+    try {
+        if (renameKicks.size() >= 64)
+            Fail("too_many_pending_kicks");
+        if (!sessionKickSlot)
+            Fail("the game's kick isn't available");
+        SendMessageBox(player.controller, "Character renamed",
+                       "An admin renamed your character to " + after +
+                           ".\n\nYou will be disconnected in a few seconds. Please rejoin to see your new name "
+                           "everywhere.");
+        renameKicks.push_back({Ref(player.controller), after, GetTickCount64() + renameKickDelayMs});
+        kicked = " They were told and are kicked in " + std::to_string(renameKickDelayMs / 1000) +
+                 " seconds, so their game shows the new name when they rejoin.";
+    } catch (const std::exception &e) {
+        kicked = std::string(" They weren't kicked (") + e.what() +
+                 "); their own chat shows the old name until they rejoin.";
+    }
+    return "Renamed " + before + " to " + after +
+           (saving ? ". The game saves it in about 5 seconds."
+                   : ". The game saves it at its next periodic save (" + why + ").") +
+           kicked;
+}
+std::string CmdRenameClan(const std::vector<std::string> &words) {
+    Need(words, 3, "renameclan <clan id> <new name>");
+    auto clanId = ClanId(words[1]);
+    auto name = NameFrom(words, 2, 64);
+    auto guild = FindGuild(clanId);
+    auto before = StringMember(guild, "m_GuildName");
+    SetStringMember(guild, "m_GuildName", name);
+    auto after = StringMember(guild, "m_GuildName");
+    if (after != name)
+        Fail("the clan is still called '" + after + "'");
+    if (cpsiData)
+        *cpsiData = {{"clanId", std::to_string(clanId)}, {"name", after}, {"before", before}};
+    // The game saves a clan's name only when its own rename path runs, so this change lives in memory until the
+    // restart unless the database row (guilds.name) is updated too; Conan RCON Admin does both.
+    return "Renamed clan " + std::to_string(clanId) + " from '" + before + "' to '" + after +
+           "' in the running game. The game doesn't save it: update guilds.name too, or it reverts at the next restart.";
+}
+std::string CmdClanLeader(const std::vector<std::string> &words) {
+    Need(words, 3, "clanleader <clan id> <player>");
+    auto clanId = ClanId(words[1]);
+    auto player = FindPlayer(words[2]);
+    auto guild = FindGuild(clanId);
+    auto theirs = Return<uintptr_t>(Invoke(player.character, "GetGuild", {}, "ObjectProperty", 8));
+    if (theirs != guild)
+        Fail(Who(player) + " isn't in clan " + std::to_string(clanId));
+    if (StableIdMember(guild, "m_GuildMasterPlayerId") == player.characterId)
+        return Who(player) + " already leads clan " + std::to_string(clanId) + ".";
+    Invoke(guild, "PromoteToGuildMaster", {{"NewGuildMaster", Object(player.character)}}, "", 0);
+    auto leader = StableIdMember(guild, "m_GuildMasterPlayerId");
+    if (leader != player.characterId)
+        Fail("the game kept leader " + std::to_string(leader));
+    if (cpsiData)
+        *cpsiData = {{"clanId", std::to_string(clanId)}, {"leader", std::to_string(leader)}};
+    return Who(player) + " now leads clan " + std::to_string(clanId) + ".";
+}
+std::string CmdSetLevel(const std::vector<std::string> &words) {
+    Need(words, 3, "setlevel <player> <level>");
+    auto player = FindPlayer(words[1]);
+    auto level = PositiveInt(words[2], "level", 300);
+    Invoke(Progression(player.character), "SetLevel", {{"NewLevel", Int(level)}}, "", 0);
+    return "Asked the game to set " + Who(player) + " to level " + std::to_string(level) +
+           "; the database has it at the next save.";
+}
+uintptr_t MovementOf(uintptr_t character) {
+    auto movement = PointerMember(character, "CharacterMovement");
+    if (!movement)
+        Fail("no movement component");
+    RequireClass(movement, "CharacterMovementComponent");
+    return movement;
+}
+int MovementMode(uintptr_t movement) {
+    auto field = Member(movement, "MovementMode");
+    if (field.size != 1 || (field.type != "ByteProperty" && field.type != "EnumProperty"))
+        Fail("movement_mode_schema_mismatch");
+    return Get<uint8_t>(movement + field.offset);
+}
+std::string CmdFreeze(const std::vector<std::string> &words, bool freeze) {
+    Need(words, 2, freeze ? "freeze <player>" : "unfreeze <player>");
+    auto player = FindPlayer(words[1]);
+    auto movement = MovementOf(player.character);
+    Invoke(movement, freeze ? "DisableMovement" : "SetDefaultMovementMode", {}, "", 0);
+    auto mode = MovementMode(movement);
+    if (cpsiData)
+        *cpsiData = {{"characterId", std::to_string(player.characterId)}, {"frozen", mode == 0}};
+    if (freeze != (mode == 0))
+        Fail("the game has their movement mode at " + std::to_string(mode));
+    return (freeze ? "Froze " : "Unfroze ") + Who(player) + ".";
+}
 const char *cpsiHelp = "cpsi commands:\n"
-                       "status | players | inventory <player> [backpack|equipment|hotbar] | quests <player> | "
-                       "journeys <player>\n"
-                       "PlayerHelp: teleport <player> <x> <y> <z> | teleport <player> <to player> | "
-                       "message <player|all> <text> | popup <player> <text> | kill <player>\n"
+                       "status | players | events | inventory <player> [backpack|equipment|hotbar|all] | "
+                       "quests <player> | journeys <player> | knows <player> feat|recipe <id> | "
+                       "containers <clan or character id> (then containers result <job>): its containers' items and its "
+                       "thralls, pets and mounts | character <player>\n"
+                       "json <command> ...: the same command, answered as one JSON object (for admin tools)\n"
+                       "PlayerHelp: teleport <player> <x> <y> <z|ground> | teleport <player> <to player> | "
+                       "message <player|all> <text> | popup <player> <text> | kill <player> | freeze <player> | "
+                       "unfreeze <player>\n"
                        "QuestFixes: questadvance <player> <quest> <task> [times] | questnpcs <player> | "
                        "journeystep <player> <journey> | journeycomplete <player> <journey>\n"
                        "Items: giveitem <player> <template id> [count] | learnfeat <player> <id> | "
-                       "learnrecipe <player> <id>\n"
+                       "learnrecipe <player> <id> | settransmog <player> <backpack slot> <appearance id>\n"
+                       "Edits: renamecharacter <player> <new name> | setlevel <player> <level> | "
+                       "renameclan <clan id> <new name> | clanleader <clan id> <player>\n"
                        "<player> is a character ID or a name, typed as it is (spaces included). Groups are turned on "
                        "in the [RconCommands] section of ConanPublicServerImprovements.ini.";
-// Runs one cpsi command line (without the leading "cpsi"). Changes are logged.
-std::string RunCpsi(const std::string &line) {
+// Runs one cpsi command line (without the leading "cpsi"). Changes are logged. `failed` is set when the command
+// was unknown, off or refused.
+std::string RunCpsiText(const std::string &line, bool &failed) {
     auto words = SplitWords(line);
     auto command = words.empty() ? std::string("status") : Lower(words[0]);
     struct Entry {
@@ -4407,6 +5481,11 @@ std::string RunCpsi(const std::string &line) {
                                   {"inventory", nullptr, ""},
                                   {"quests", nullptr, ""},
                                   {"journeys", nullptr, ""},
+                                  {"events", nullptr, ""},
+                                  {"knows", nullptr, ""},
+                                  {"containers", nullptr, ""},
+                                  {"character", nullptr, ""},
+                                  {"settransmog", &rconItemsOn, "Items"},
                                   {"teleport", &rconPlayerHelpOn, "PlayerHelp"},
                                   {"message", &rconPlayerHelpOn, "PlayerHelp"},
                                   {"popup", &rconPlayerHelpOn, "PlayerHelp"},
@@ -4417,20 +5496,30 @@ std::string RunCpsi(const std::string &line) {
                                   {"journeycomplete", &rconQuestFixesOn, "QuestFixes"},
                                   {"giveitem", &rconItemsOn, "Items"},
                                   {"learnfeat", &rconItemsOn, "Items"},
-                                  {"learnrecipe", &rconItemsOn, "Items"}};
+                                  {"learnrecipe", &rconItemsOn, "Items"},
+                                  {"freeze", &rconPlayerHelpOn, "PlayerHelp"},
+                                  {"unfreeze", &rconPlayerHelpOn, "PlayerHelp"},
+                                  {"renamecharacter", &rconEditsOn, "Edits"},
+                                  {"setlevel", &rconEditsOn, "Edits"},
+                                  {"renameclan", &rconEditsOn, "Edits"},
+                                  {"clanleader", &rconEditsOn, "Edits"}};
     const Entry *entry = nullptr;
     for (auto &candidate : table)
         if (command == candidate.name)
             entry = &candidate;
+    failed = true;
     if (!entry)
         return "Unknown cpsi command '" + command + "'.\n" + cpsiHelp;
     if (entry->group && !entry->group->load())
         return "cpsi " + command + " is off. Set " + entry->groupName +
                "=true in the [RconCommands] section of ConanPublicServerImprovements.ini to allow it.";
     std::string reply;
-    bool failed = false;
+    failed = false;
     try {
-        JoinPlayerName(words, 1);
+        if (command == "clanleader")
+            JoinPlayerName(words, 2);
+        else if (command != "renameclan")
+            JoinPlayerName(words, 1);
         if (command == "teleport" && words.size() != 5)
             JoinPlayerName(words, 2);
         if (command == "status")
@@ -4445,6 +5534,16 @@ std::string RunCpsi(const std::string &line) {
             reply = CmdQuests(words);
         else if (command == "journeys")
             reply = CmdJourneys(words);
+        else if (command == "events")
+            reply = CmdEvents();
+        else if (command == "knows")
+            reply = CmdKnows(words);
+        else if (command == "containers")
+            reply = CmdContainers(words);
+        else if (command == "character")
+            reply = CmdCharacter(words);
+        else if (command == "settransmog")
+            reply = CmdSetTransmog(words);
         else if (command == "teleport")
             reply = CmdTeleport(words);
         else if (command == "message" || command == "popup")
@@ -4461,6 +5560,16 @@ std::string RunCpsi(const std::string &line) {
             reply = CmdGiveItem(words);
         else if (command == "learnfeat" || command == "learnrecipe")
             reply = CmdLearn(words, command == "learnfeat");
+        else if (command == "freeze" || command == "unfreeze")
+            reply = CmdFreeze(words, command == "freeze");
+        else if (command == "renamecharacter")
+            reply = CmdRenameCharacter(words);
+        else if (command == "setlevel")
+            reply = CmdSetLevel(words);
+        else if (command == "renameclan")
+            reply = CmdRenameClan(words);
+        else if (command == "clanleader")
+            reply = CmdClanLeader(words);
     } catch (const std::exception &e) {
         reply = "cpsi " + command + " failed: " + e.what();
         failed = true;
@@ -4468,6 +5577,62 @@ std::string RunCpsi(const std::string &line) {
     if (entry->group)
         LogRuntime("RCON: cpsi " + line + " -> " + (failed ? reply : reply.substr(0, reply.find('\n'))));
     return reply;
+}
+// `cpsi json <command> ...` answers with one JSON object for admin tools: {"ok", "text", "data"?}. "text" is the
+// reply the plain command gives; "data" is the structured form for status, players, inventory, quests and journeys.
+std::map<std::string, std::vector<std::string>> cpsiParts; // game thread only (RCON handlers run there)
+std::string RunCpsi(const std::string &line) {
+    auto words = SplitWords(line);
+    if (words.empty() || Lower(words[0]) != "json") {
+        bool failed = false;
+        return RunCpsiText(line, failed);
+    }
+    if (words.size() == 4 && Lower(words[1]) == "part") {
+        auto found = cpsiParts.find(words[2]);
+        int index = -1;
+        try {
+            index = std::stoi(words[3]);
+        } catch (...) {
+        }
+        if (found == cpsiParts.end() || index < 0 || index >= static_cast<int>(found->second.size()))
+            return R"({"ok":false,"text":"no such part; ask again"})";
+        return Json{{"ok", true}, {"id", words[2]}, {"parts", found->second.size()}, {"part", index},
+                    {"chunk", found->second[static_cast<size_t>(index)]}}
+            .dump();
+    }
+    auto rest = line.substr(std::min(line.size(), Lower(line).find("json") + 4));
+    while (!rest.empty() && rest[0] == ' ')
+        rest.erase(0, 1);
+    Json data = Json::object();
+    bool failed = false;
+    std::string text;
+    cpsiData = &data;
+    try {
+        text = RunCpsiText(rest, failed);
+    } catch (...) {
+        failed = true;
+        text = "cpsi failed";
+    }
+    cpsiData = nullptr;
+    Json answer = {{"ok", !failed}, {"text", text}};
+    if (!failed && !data.empty())
+        answer["data"] = data;
+    // RCON replies are ASCII (anything else arrives as '?') and long ones are cut short, so the JSON is
+    // ASCII-escaped and a long answer is handed out in parts: {"parts", "id", "chunk"} for part 0, then
+    // `cpsi json part <id> <n>` for each later part. The parts joined are the JSON answer.
+    auto whole = answer.dump(-1, ' ', true, Json::error_handler_t::replace);
+    constexpr size_t partSize = 6000;
+    if (whole.size() <= partSize)
+        return whole;
+    static uint32_t nextId = 0;
+    auto id = std::to_string(++nextId);
+    std::vector<std::string> parts;
+    for (size_t at = 0; at < whole.size(); at += partSize)
+        parts.push_back(whole.substr(at, partSize));
+    cpsiParts[id] = parts;
+    while (cpsiParts.size() > 8)
+        cpsiParts.erase(cpsiParts.begin());
+    return Json{{"ok", !failed}, {"id", id}, {"parts", parts.size()}, {"part", 0}, {"chunk", parts[0]}}.dump();
 }
 // Called by the RCON plugin, on the game thread (checked: game-thread-only commands refuse otherwise). Nothing may
 // throw out.
@@ -4490,8 +5655,13 @@ bool CpsiCommand(uintptr_t, const unsigned char *args, unsigned char *reply) {
         }
         if (Lower(line.substr(0, 5)) == "cpsi " || Lower(line) == "cpsi")
             line = line.size() > 5 ? line.substr(5) : std::string();
-        std::string text = rconCommandsOff ? std::string("cpsi commands are turned off ([RconCommands] Enabled=false).")
-                                           : RunCpsi(line);
+        std::string text;
+        if (!rconCommandsOff)
+            text = RunCpsi(line);
+        else if (Lower(line.substr(0, 4)) == "json")
+            text = R"({"ok":false,"off":true,"text":"cpsi commands are turned off ([RconCommands] Enabled=false)."})";
+        else
+            text = "cpsi commands are turned off ([RconCommands] Enabled=false).";
         auto size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
         answer.resize(static_cast<size_t>(size));
         MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), answer.data(), size);
@@ -5071,6 +6241,10 @@ void Drain() {
         if (!pendingCorpses.empty())
             ClaimCorpseTick();
         WorldEventsTick();
+        if (!renameKicks.empty())
+            RenameKickTick();
+        if (!containerJobs.empty())
+            ContainerJobsTick();
     }
     if (!heldKicks.empty())
         BattlEyeKickTick();
@@ -5079,6 +6253,14 @@ void Drain() {
 }
 void EventHook(void *object, void *function, void *parameters) {
     thread_local int depth = 0;
+    if (enabled && !renamedCharacters.empty() && object && function && parameters && chatFunction &&
+        reinterpret_cast<uintptr_t>(function) == chatFunction && GetCurrentThreadId() == gameThreadId)
+        try {
+            UseServerChatName(reinterpret_cast<uintptr_t>(object), reinterpret_cast<uintptr_t>(parameters));
+        } catch (const std::exception &e) {
+            if (++chatCommandErrors <= 5)
+                LogRuntime(std::string("Chat name check failed: ") + e.what());
+        }
     if (enabled && chatCommandsOn && function && parameters && chatFunction &&
         reinterpret_cast<uintptr_t>(function) == chatFunction && GetCurrentThreadId() == gameThreadId)
         try {

@@ -14,7 +14,7 @@ and the server runs as normal. A new release is needed after each game update.
 | BattlEye kick guard | On | Any BattlEye kick crashes the current server build (an access violation in `UGameInstance::GetWorld`). The guard gives the game the instance it's missing, so the kick goes through safely. The player also sees why they were kicked and how to repair BattlEye. |
 | Account rescue | On | After the December 2026 account conversion, a player who joined before Funcom's identity check finished is left on a new empty account and sent to character creation. Their real characters stay hidden in the database. The fix moves them back to their old account. |
 | Startup building check | On | Each building runs a full stability check the first time a player comes near it after a restart, in a single frame. On a big base that freezes the whole server for 20 seconds or more. Thirty seconds after start, the DLL runs the game's own `validateallbuildings` command once, which takes 1 to 3 seconds while nobody is near. It only runs the check early and doesn't remove buildings. |
-| RCON commands | Read-only on, the rest off | Adds `cpsi` to the server's RCON: `cpsi status` shows what each fix has done, `cpsi players`, `cpsi inventory`, `cpsi quests` and `cpsi journeys` look things up. Three groups that change things are each turned on in the ini: player help (teleport, message, message box, kill), quest fixes (advance a stuck quest task, finish a stuck journey step) and items (give items, teach feats and recipes). Every change is written to the log. `cpsi help` lists them all. |
+| RCON commands | Read-only on, the rest off | Adds `cpsi` to the server's RCON: `cpsi status` shows what each fix has done, `cpsi players`, `cpsi inventory`, `cpsi quests`, `cpsi journeys`, `cpsi events` (sorcerer world events running and cooling down), `cpsi knows` (does a player know a feat or recipe), `cpsi character` (a player's attributes, armor and damage, live) and `cpsi containers` (everything a clan or character owns: its containers' items and its thralls, pets and mounts) look things up. Four groups that change things are each turned on in the ini: player help (teleport, including to the ground at a map spot, message, message box, kill, freeze), quest fixes (advance a stuck quest task, finish a stuck journey step), items (give items, teach feats and recipes, change an item's look) and edits (rename a character or clan, set a level, make an online member clan leader, all in the running game; a renamed player gets a message box and is kicked 8 seconds later, after the game has saved the new name, because their own game shows it everywhere only after they rejoin). Every change is written to the log. `cpsi help` lists them all, and `cpsi json <command>` gives any of them as JSON for admin tools. |
 | Chat commands | Off | Players type `!transmog` (copies the transmog and dyes of the armor they wear onto untouched spares in their backpack, or one slot with `!transmog-helm` and so on), `!opencaches` (opens their Ophidian Magi's Caches, as many as fit) or `!help`. Each command can be turned off on its own, and the typed command can be hidden from chat. |
 | Claim body rule | Off | Player bodies in someone else's land claim last `BodySeconds`, and only each player's newest body stays. This stops raiders blocking rebuilding with their bodies. Bodies in your own or your clan's claim aren't affected, and you can exempt arena areas. |
 | Siege support rule | Off | Nothing can be placed on a trebuchet, ballista or siege foundation, which stops vaults being stacked on siege engines inside bases. Siege parts and explosive jars are still allowed. |
@@ -42,7 +42,7 @@ Everything is logged to `ConanSandbox\Binaries\Win64\ConanPublicServerImprovemen
 start you should see:
 
 ```
-ConanPublicServerImprovements 1.0.0 starting
+ConanPublicServerImprovements 1.1.0 starting
 Server build: Steam build 27518758 (CL 2203659)
 Engine found and validated
 Settings: Corrupting Curse fix on, BattlEye kick guard on (message on), account rescue on, ...
@@ -63,6 +63,10 @@ part of the game alone. The other fixes keep working.
   takes effect live, or at the next start.
 - **One fix:** set its `Enabled=false` in the ini.
 - **Remove it:** stop the server and delete `winmm.dll`.
+
+## Admin app
+
+[Conan RCON Admin](admin/README.md) is a Windows app for running a Conan Exiles server over RCON: players online and what to do with them, a map, a player finder, the building and land-claim report, clans, the raid log, bans, broadcasts and a console. It works on any server; on one with this DLL it can do more and check that each action worked.
 
 ## How it works
 
