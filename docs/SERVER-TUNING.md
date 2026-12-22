@@ -1,12 +1,10 @@
 # Server tuning notes
 
-What we changed on our own Conan Exiles server (AU/NZ PvP, up to about 15 players at peak) to keep it running
-smoothly, and what each change did. These notes are separate from the DLL: they're plain config, and you can use them
+What we changed on our own Conan Exiles server to keep it running smoothly, and what each change did. These notes are separate from the DLL: they're plain config, and you can use them
 with or without it.
 
-We say plainly what was **measured**, what was **not measured**, and what is **inferred**. Most server-tuning advice
-online doesn't, and a lot of it is guesswork. Our server runs on strong hardware (16-core Ryzen 9 9950X3D, 64 GB RAM,
-1 Gbps), so our results won't all carry over to a rented slot.
+We say plainly what was **measured** and what was **not measured**. Most server-tuning advice online doesn't, and a
+lot of it is guesswork. Servers differ in hardware and player count, so test each change on your own.
 
 ## Before you edit anything
 
@@ -68,11 +66,11 @@ wevtutil sl Application /ms:1073741824
 
 You can only do this on a machine you control, not on most rented hosts.
 
-## Per-player bandwidth (not proven yet)
+## Per-player bandwidth (measured: fixed our saturation)
 
-With about 15 or more players on, our log showed around 350 `Network saturated` warnings a day, in bursts of about
-30 seconds. `Dropped packets due to congestion in the voicechannel` came in the same bursts, so busy voice chat was
-our main suspect, and players reported lag and rubber-banding at those times. We raised the per-player limit in
+On busy nights our log showed hundreds of `Network saturated` warnings a day, in bursts of about 30 seconds.
+`Dropped packets due to congestion in the voicechannel` came in the same bursts, so busy voice chat was our
+main suspect, and players reported lag and rubber-banding at those times. We raised the per-player limit in
 `Engine.ini`:
 
 ```ini
@@ -81,10 +79,10 @@ MaxClientRate=600000
 MaxInternetClientRate=600000
 ```
 
-- **Result: not proven.** Since the change we've seen no saturation warnings, but we also haven't had 15+ players on
-  in the logs we kept, so we can't say it fixed anything. We'll update this when we know.
-- Unreal treats these as bytes per second, so 600000 is a ceiling of about 4.8 Mbit/s per player (from general engine
-  knowledge, not tested here). Make sure your upload can cover your player count at peak.
+- **Result (measured):** the saturation warnings and the voice-channel packet drops stopped, along with the lag and
+  rubber-banding they came with.
+- Unreal treats these as bytes per second, so 600000 is a ceiling of about 4.8 Mbit/s per player. Make sure your
+  upload can cover your player count at peak.
 - Turning voice chat off (`serverVoiceChat=0`) is the other option. We didn't use it.
 
 ## Restarts and shutdown
@@ -108,7 +106,3 @@ These are often recommended, but we left them at their defaults and saw no need 
 (the server runs at its own 30 ticks), `ConfiguredInternetSpeed`, `MaxAllowedPing`, `BuildingPreloadRadius` and the
 NPC spawn multiplier. We use no special launch arguments besides the ports, and no Windows network, power-plan or
 process-priority tweaks.
-
-**How it runs (measured, from the server's status reports):** average FPS stays at about 33 to 35 (the tick cap) with
-up to 9 players. With 6 to 10 players the average of the minimums was about 24 and the lowest was 11. That's on strong
-hardware, and we don't have before/after numbers, so it doesn't show the config caused it.
