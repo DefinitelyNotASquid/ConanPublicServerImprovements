@@ -1317,12 +1317,10 @@ RegisterCorpse originalRegisterCorpse{};
 uintptr_t registerCorpseCode{};
 using ClaimOwnerAt = uintptr_t *(*)(uintptr_t, uintptr_t *, const Vector3 *);
 ClaimOwnerAt claimOwnerAt{};
-// Deaths in the arenas are left alone. These are the website's arena-point zones (ArenaKillOptions.DefaultZones
-// in ConanSite/Services/ArenaKills.cs): the Arena, the Dojo, the Trident and Skyfall.
 struct ArenaBox {
     double minX, maxX, minY, maxY, minZ, maxZ;
 };
-// Areas where the rule never applies (arenas inside a land claim), from ExemptArea1..ExemptArea20 in the ini.
+// Areas where the rule never applies, from ExemptArea1..ExemptArea20 in the ini (undocumented, unsupported).
 std::mutex arenaMutex;
 std::vector<ArenaBox> arenaBoxes;
 bool InArena(const Vector3 &at) {
@@ -3103,7 +3101,7 @@ void WorldEventsPlanTick() {
 }
 // Settings: ConanPublicServerImprovements.ini in Saved\Config\WindowsServer if it's there, otherwise beside the DLL.
 // Read at start and every 5 seconds after.
-// A missing file, section or key uses the default: the three bug fixes on, every optional rule off.
+// A missing file, section or key uses the default: the three bug fixes on, every feature on.
 // World event settings are read once, before the event tables are changed, so they need a restart.
 std::filesystem::path SettingsPath() {
     auto config = ServerConfigDirectory(logDirectory) / L"ConanPublicServerImprovements.ini";
@@ -3190,19 +3188,19 @@ void ReadSettings() {
     battlEyeKickGuardOff = !SettingBool(L"BattlEyeKickGuard", L"Enabled", true);
     battlEyeKickNoticeOff = !SettingBool(L"BattlEyeKickGuard", L"ShowKickMessage", true);
     accountRescueOff = !SettingBool(L"AccountRescue", L"Enabled", true);
-    claimCorpseOff = !SettingBool(L"ClaimBodyRule", L"Enabled", false);
+    claimCorpseOff = !SettingBool(L"ClaimBodyRule", L"Enabled", true);
     claimCorpseLifeSpan = static_cast<float>(SettingInt(L"ClaimBodyRule", L"BodySeconds", 600, 30, 86400));
     auto boxes = ReadExemptAreas();
-    siegeSupportOff = !SettingBool(L"SiegeSupportRule", L"Enabled", false);
-    magiLimitOff = !SettingBool(L"MagiCacheLimit", L"Enabled", false);
+    siegeSupportOff = !SettingBool(L"SiegeSupportRule", L"Enabled", true);
+    magiLimitOff = !SettingBool(L"MagiCacheLimit", L"Enabled", true);
     magiCacheLimit = SettingInt(L"MagiCacheLimit", L"Limit", magiCacheDefaultLimit, 1, 100000);
     buildingCheckOff = !SettingBool(L"StartupBuildingCheck", L"Enabled", true);
     rconCommandsOff = !SettingBool(L"RconCommands", L"Enabled", true);
-    rconPlayerHelpOn = SettingBool(L"RconCommands", L"PlayerHelp", false);
-    rconQuestFixesOn = SettingBool(L"RconCommands", L"QuestFixes", false);
-    rconItemsOn = SettingBool(L"RconCommands", L"Items", false);
-    rconEditsOn = SettingBool(L"RconCommands", L"Edits", false);
-    chatCommandsOn = SettingBool(L"ChatCommands", L"Enabled", false);
+    rconPlayerHelpOn = SettingBool(L"RconCommands", L"PlayerHelp", true);
+    rconQuestFixesOn = SettingBool(L"RconCommands", L"QuestFixes", true);
+    rconItemsOn = SettingBool(L"RconCommands", L"Items", true);
+    rconEditsOn = SettingBool(L"RconCommands", L"Edits", true);
+    chatCommandsOn = SettingBool(L"ChatCommands", L"Enabled", true);
     chatHelpOn = SettingBool(L"ChatCommands", L"Help", true);
     chatTransmogOn = SettingBool(L"ChatCommands", L"Transmog", true);
     chatOpenCachesOn = SettingBool(L"ChatCommands", L"OpenCaches", true);
@@ -3227,8 +3225,7 @@ void ReadSettings() {
                    "Corrupting Curse fix " + onOff(!curseFixOff) + ", BattlEye kick guard " +
                    onOff(!battlEyeKickGuardOff) + " (message " + onOff(!battlEyeKickNoticeOff) +
                    "), account rescue " + onOff(!accountRescueOff) + ", claim body rule " + onOff(!claimCorpseOff) +
-                   " (" + std::to_string(static_cast<int>(claimCorpseLifeSpan.load())) + " s, " +
-                   std::to_string(boxes.size()) + " exempt areas), siege support rule " + onOff(!siegeSupportOff) +
+                   " (" + std::to_string(static_cast<int>(claimCorpseLifeSpan.load())) + " s), siege support rule " + onOff(!siegeSupportOff) +
                    ", Magi cache limit " + onOff(!magiLimitOff) + " (" + std::to_string(magiCacheLimit.load()) +
                    "), startup building check " + onOff(!buildingCheckOff) + ", RCON commands " +
                    (rconCommandsOff ? std::string("off")
@@ -3247,7 +3244,7 @@ void ReadSettings() {
 }
 // Read once at start: the event tables are changed once, so changes need a restart.
 void ReadWorldEventsSettings() {
-    worldEventsOff = !SettingBool(L"SiptahWorldEvents", L"Enabled", false);
+    worldEventsOff = !SettingBool(L"SiptahWorldEvents", L"Enabled", true);
     worldEventsLimit = SettingInt(L"SiptahWorldEvents", L"MaxActiveEvents", worldEventsDefaultLimit, 1, 20);
     worldEventsPerType = SettingInt(L"SiptahWorldEvents", L"MaxPerType", worldEventsDefaultPerType, 1, 4);
     worldEventsForcedTypes.clear();
