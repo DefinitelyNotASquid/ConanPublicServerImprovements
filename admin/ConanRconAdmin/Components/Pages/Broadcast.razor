@@ -1,0 +1,89 @@
+@page "/broadcast"
+@inject AppState State
+@inject ISnackbar Snackbar
+
+<div class="adm-page">
+    <AdminPageHeader Title="Broadcast" Description="Messages to everyone online. Conan's broadcast is a pop-up in the middle of the screen; with the DLL you can also post a chat line." />
+    <NeedServer>
+        <div class="adm-grid">
+            <AdminCard Class="adm-span-7" Title="Compose" Icon="@Icons.Material.Filled.Campaign">
+                <div class="adm-stack">
+                    <MudTextField @bind-Value="_text" Label="Message" Variant="Variant.Outlined" Lines="4" Counter="400" MaxLength="400" Immediate />
+                    <div class="adm-actions">
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="BroadcastAsync" Disabled="_busy" StartIcon="@Icons.Material.Filled.Announcement">Broadcast pop-up</MudButton>
+                        <MudButton Variant="Variant.Outlined" OnClick="ChatAsync" Disabled="_busy || !CanChat" StartIcon="@Icons.Material.Filled.ChatBubbleOutline">Chat line to all</MudButton>
+                        <MudSpacer />
+                        <MudButton Variant="Variant.Text" OnClick="SavePreset" Disabled="string.IsNullOrWhiteSpace(_text)" StartIcon="@Icons.Material.Filled.BookmarkAdd">Save as preset</MudButton>
+                    </div>
+                    <ResultLine Result="_result" />
+                </div>
+            </AdminCard>
+            <AdminCard Class="adm-span-5" Title="Presets" Icon="@Icons.Material.Filled.Bookmarks" Flush Subtitle="Saved in this app, for every server.">
+                @if (Presets.Count == 0) { <AdminEmpty Title="No presets" Text="Write a message and save it as a preset." /> }
+                <div class="adm-list">
+                    @foreach (var preset in Presets.ToList())
+                    {
+                        <div class="adm-list-item">
+                            <span class="adm-list-main app-clickable" @onclick="() => _text = preset"><span class="adm-list-title" style="white-space: normal">@preset</span></span>
+                            <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" OnClick="() => DeletePreset(preset)" />
+                        </div>
+                    }
+                </div>
+            </AdminCard>
+        </div>
+    </NeedServer>
+</div>
+
+@code {
+    private string _text = "";
+    private bool _busy;
+    private ActionResult? _result;
+
+    private bool CanChat => State.Admin?.DllGroup("PlayerHelp") == true;
+
+    private List<string> Presets => State.Store.Settings.BroadcastPresets;
+
+    protected override void OnInitialized()
+    {
+        if (Presets.Count == 0)
+        {
+            Presets.AddRange([
+                "The server restarts in 15 minutes. Find somewhere safe.",
+                "The server restarts in 5 minutes. Log off somewhere safe.",
+                "Maintenance soon: please log off within 10 minutes.",
+            ]);
+            State.Store.SaveSettings();
+        }
+    }
+
+    private async Task BroadcastAsync()
+    {
+        _busy = true;
+        _result = await State.RunAsync("Broadcast", admin => admin.BroadcastAsync(_text));
+        _busy = false;
+    }
+
+    private async Task ChatAsync()
+    {
+        _busy = true;
+        _result = await State.RunAsync("Chat to all", admin => admin.MessageAsync(null, _text, false));
+        _busy = false;
+    }
+
+    private void SavePreset()
+    {
+        var text = _text.Trim();
+        if (!Presets.Contains(text))
+        {
+            Presets.Add(text);
+            State.Store.SaveSettings();
+            Snackbar.Add("Preset saved.", Severity.Success);
+        }
+    }
+
+    private void DeletePreset(string preset)
+    {
+        Presets.Remove(preset);
+        State.Store.SaveSettings();
+    }
+}

@@ -1,0 +1,36 @@
+@* Building owners in a sortable, paged table. *@
+<AdminCard Flush>
+    @if (Toolbar is not null) { <div class="adm-card-body adm-row" style="align-items: center">@Toolbar</div> }
+    <MudTable Items="Owners" Dense Hover Elevation="0" Class="adm-table" RowsPerPage="25" OnRowClick="@((TableRowClickEventArgs<BuildingOwner> e) => OnOpen.InvokeAsync(e.Item))" T="BuildingOwner">
+        <HeaderContent>
+            <MudTh><MudTableSortLabel T="BuildingOwner" SortBy="o => o.Name">Owner</MudTableSortLabel></MudTh>
+            <MudTh>Kind</MudTh>
+            <MudTh><MudTableSortLabel T="BuildingOwner" SortBy="o => o.Pieces" InitialDirection="SortDirection.Descending">Pieces</MudTableSortLabel></MudTh>
+            <MudTh><MudTableSortLabel T="BuildingOwner" SortBy="o => o.Objects">Objects</MudTableSortLabel></MudTh>
+            <MudTh><MudTableSortLabel T="BuildingOwner" SortBy="o => o.IdleDays ?? int.MaxValue">Last online</MudTableSortLabel></MudTh>
+            <MudTh></MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd>@context.Name <span class="adm-muted adm-small adm-mono">@context.OwnerId</span></MudTd>
+            <MudTd>@(context.Kind switch { "clan" => $"Clan ({context.Members ?? 0})", "orphan" => "Owner deleted", "world" => "World (not removable)", _ => "Player" })</MudTd>
+            <MudTd>@context.Pieces.ToString("N0")</MudTd>
+            <MudTd>@context.Objects.ToString("N0")</MudTd>
+            <MudTd>@(context.IdleDays is { } d ? d == 0 ? "today" : $"{d} days ago" : "—")</MudTd>
+            <MudTd Style="text-align: right">
+                @if (context.OwnerId > 0)
+                {
+                    <span @onclick:stopPropagation="true"><MudButton Size="Size.Small" Color="Color.Error" Variant="Variant.Text" OnClick="() => OnDestroy.InvokeAsync(context)">Remove</MudButton></span>
+                }
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent><AdminEmpty Title="No owners" /></NoRecordsContent>
+        <PagerContent><MudTablePager PageSizeOptions="[25, 50, 100]" /></PagerContent>
+    </MudTable>
+</AdminCard>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<BuildingOwner> Owners { get; set; } = [];
+    [Parameter] public EventCallback<BuildingOwner> OnDestroy { get; set; }
+    [Parameter] public EventCallback<BuildingOwner> OnOpen { get; set; }
+    [Parameter] public RenderFragment? Toolbar { get; set; }
+}

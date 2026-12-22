@@ -1,0 +1,296 @@
+@* Everything in the containers (chests, vaults, crafting stations) a clan or a character owns, and its thralls, pets
+   and mounts, read live by the DLL. The count brings totals and followers; the per-container list is fetched only when
+   "By container" is opened, since a big clan's runs to thousands of stacks. *@
+@implements IDisposable
+@inject AppState State
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+
+<AdminCard Title="Clan inventory &amp; followers" Icon="@Icons.Material.Filled.Inventory2" Flush Subtitle="@Subtitle">
+    <Actions>
+        @if (_report is { Done: true })
+        {
+            <MudToggleGroup T="string" Value="_view" ValueChanged="ViewChanged" Size="Size.Small" Outlined Delimiters>
+                <MudToggleItem Value="@("totals")" Text="All items" />
+                <MudToggleItem Value="@("containers")" Text="By container" />
+                <MudToggleItem Value="@("followers")" Text="@($"Followers ({_report.Followers?.Count ?? 0})")" />
+            </MudToggleGroup>
+        }
+        <MudIconButton Icon="@Icons.Material.Filled.Refresh" OnClick="LoadAsync" Size="Size.Small" Disabled="_loading" title="Count again" />
+    </Actions>
+    <ChildContent>
+        @if (!State.Admin?.HasDll ?? true)
+        {
+            <div class="adm-card-body"><MudAlert Severity="Severity.Info" Dense>Container contents are read live by the ConanPublicServerImprovements DLL, which this server doesn't have.</MudAlert></div>
+        }
+        else
+        {
+            @if (_loading)
+            {
+                <div class="adm-card-body adm-stack">
+                    <MudProgressLinear Color="Color.Primary" Value="@Progress" Indeterminate="@(_progress is null)" />
+                    <span class="adm-muted adm-small">@ProgressText</span>
+                </div>
+            }
+            @if (_error is not null) { <div class="adm-card-body"><MudAlert Severity="Severity.Error" Dense>@_error</MudAlert></div> }
+            @if (_report is { Done: true } report)
+            {
+                @if (_view == "followers")
+                {
+                    var followers = report.Followers ?? [];
+                    <div class="adm-card-body">
+                        @if (report.FollowerError is { } followerError) { <MudAlert Severity="Severity.Warning" Dense Class="mb-3">Followers couldn't all be read: @followerError</MudAlert> }
+                        <div class="app-follower-summary">
+                            @foreach (var category in new[] { "Thrall", "Pet", "Mount" })
+                            {
+                                <div class="@($"app-follower-total {category.ToLowerInvariant()}")"><strong>@followers.Count(f => f.Category == category).ToString("N0")</strong><span>@(category)s</span></div>
+                            }
+                            <div class="app-follower-total"><strong>@followers.Select(f => f.Name).Distinct().Count().ToString("N0")</strong><span>types</span></div>
+                        </div>
+                        @if (followers.Count == 0) { <p class="app-empty-message">@OwnerLabel has no thralls, pets or mounts in the world.</p> }
+                        else
+                        {
+                            <MudSimpleTable Dense Hover Class="adm-table" Elevation="0">
+                                <thead><tr><th></th><th>Type</th><th>Kind</th><th class="adm-num">Count</th><th></th></tr></thead>
+                                <tbody>
+                                @foreach (var group in followers.GroupBy(f => (f.Category, f.Name)).OrderByDescending(g => g.Count()).ThenBy(g => g.Key.Name))
+                                {
+                                    var placed = group.FirstOrDefault(f => f.Location is not null);
+                                    var open = _openGroups.Contains(group.Key);
+                                    <tr class="app-clickable" @onclick="() => ToggleGroup(group.Key)">
+                                        <td style="width: 32px"><MudIcon Icon="@(open ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" /></td>
+                                        <td>@group.Key.Name<br /><span class="adm-muted adm-small">@group.First().Kind</span></td>
+                                        <td><span class="@($"app-category {group.Key.Category.ToLowerInvariant()}")">@group.Key.Category</span></td>
+                                        <td class="adm-num">@group.Count().ToString("N0")</td>
+                                        <td>@if (placed?.Location is { } at) { <MudIconButton Icon="@Icons.Material.Filled.Map" Size="Size.Small" Href="@($"/map?at={at.X:0},{at.Y:0}&label={Uri.EscapeDataString(group.Key.Name)}")" title="Show one on the map" /> }</td>
+                                    </tr>
+                                    @if (open)
+                                    {
+                                        var number = 0;
+                                        @foreach (var follower in group.OrderBy(f => f.Location?.X).ThenBy(f => f.Location?.Y))
+                                        {
+                                            number++;
+                                            <tr class="app-follower-row">
+                                                <td></td>
+                                                <td colspan="2"><span class="adm-muted">#@number</span> @if (follower.Location is { } spot) { <span class="adm-mono adm-small app-clickable" title="Copy the teleport command" @onclick="() => CopyTeleport(spot with { Z = spot.Z + 150 })">@spot</span> } else { <span class="adm-muted adm-small">location unknown</span> }</td>
+                                                <td></td>
+                                                <td class="app-follower-actions">
+                                                    @if (follower.Location is { } where)
+                                                    {
+                                                        <MudIconButton Icon="@Icons.Material.Filled.Map" Size="Size.Small" Href="@($"/map?at={where.X:0},{where.Y:0}&label={Uri.EscapeDataString(follower.Name)}")" title="Show on the map" />
+                                                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NearMe" Disabled="_teleporting"
+                                                                   OnClick="() => TeleportMeAsync(follower, where)">Teleport me</MudButton>
+                                                    }
+                                                </td>
+                                            </tr>
+                                        }
+                                    }
+                                }
+                                </tbody>
+                            </MudSimpleTable>
+                            <ResultLine Result="_teleport" />
+                        }
+                    </div>
+                }
+                else if (report.Containers == 0)
+                {
+                    <AdminEmpty Icon="@Icons.Material.Outlined.Inventory2" Title="No containers" Text="@($"{OwnerLabel} owns no placeables in the world.")" />
+                }
+                else
+                {
+                    <div class="adm-card-body" style="padding-bottom: 8px">
+                        <MudTextField T="string" Value="_filter" ValueChanged="FilterChanged" Immediate Placeholder="Search items or item ID" Style="max-width: 360px" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
+                                      Variant="Variant.Outlined" Margin="Margin.Dense" Clearable />
+                    </div>
+                    @if (_view == "totals")
+                    {
+                        var totals = report.Totals.Where(Matches).ToList();
+                        var pages = Math.Max(1, (totals.Count + PageSize - 1) / PageSize);
+                        var page = Math.Clamp(_page, 1, pages);
+                        @if (totals.Count == 0) { <p class="app-empty-message" style="padding: 0 18px 18px">@(report.Stacks == 0 ? "The containers are empty." : "No items match.")</p> }
+                        else
+                        {
+                            <div class="app-clan-grid" role="list" aria-label="Container totals">
+                                @foreach (var total in totals.Skip((page - 1) * PageSize).Take(PageSize))
+                                {
+                                    <ItemTile @key="total.TemplateId" TemplateId="total.TemplateId" Count="total.Count" Compact AlwaysCount
+                                              Extra="@($"{total.Stacks:N0} stacks")" OnClick="() => Copy(total.TemplateId.ToString())" />
+                                }
+                            </div>
+                            @if (pages > 1)
+                            {
+                                <div class="app-clan-pager">
+                                    <MudPagination Count="pages" Selected="page" SelectedChanged="p => _page = p" Size="Size.Small" />
+                                    <span class="adm-muted adm-small">@(((page - 1) * PageSize + 1).ToString("N0"))–@(Math.Min(page * PageSize, totals.Count).ToString("N0")) of @totals.Count.ToString("N0") item types</span>
+                                </div>
+                            }
+                        }
+                    }
+                    else
+                    {
+                        @if (_listLoading) { <MudProgressLinear Indeterminate Color="Color.Primary" /> }
+                        <div class="app-containers">
+                            @foreach (var container in (_list ?? []).Where(c => _filter.Length == 0 || c.Items.Any(i => Matches(i.Name, i.TemplateId)))
+                                                                    .OrderByDescending(c => c.Items.Count))
+                            {
+                                <section class="app-container">
+                                    <header>
+                                        <img class="app-item-icon" src="@ItemCatalog.IconUrl(container.TemplateId)" alt="" loading="lazy" />
+                                        <div class="app-container-title">
+                                            <strong>@container.Name</strong>
+                                            <span class="adm-muted adm-small">@(container.Items.Count == 0 ? "Empty" : $"{container.Items.Count} stacks · {container.Count:N0} items")@if (container.Location is { } at) { <span> · </span><span class="adm-mono app-clickable" title="Copy the teleport command" @onclick="() => CopyTeleport(at with { Z = at.Z + 150 })">@at</span> }</span>
+                                        </div>
+                                        @if (container.Location is { } where)
+                                        {
+                                            <MudIconButton Icon="@Icons.Material.Filled.Map" Size="Size.Small" Href="@($"/map?at={where.X:0},{where.Y:0}&label={Uri.EscapeDataString(container.Name)}")" title="Show on the map" />
+                                        }
+                                    </header>
+                                    @if (container.Items.Count > 0)
+                                    {
+                                        <div class="app-container-grid">
+                                            @foreach (var item in container.Items.Where(i => Matches(i.Name, i.TemplateId)))
+                                            {
+                                                <ItemTile TemplateId="item.TemplateId" Count="item.Count"
+                                                          Extra="@(item.Compartment is "" or "PlaceableInventory" ? null : Compartment(item.Compartment))" />
+                                            }
+                                        </div>
+                                    }
+                                </section>
+                            }
+                        </div>
+                    }
+                    @if (report.Gone > 0 || report.Error is not null)
+                    {
+                        <div class="adm-card-body adm-muted adm-small">@(report.Gone > 0 ? $"{report.Gone} containers went away while counting. " : "")@report.Error</div>
+                    }
+                }
+            }
+        }
+    </ChildContent>
+</AdminCard>
+
+@code {
+    /// <summary>The clan ID, or the character ID for personal buildings.</summary>
+    [Parameter, EditorRequired] public long OwnerId { get; set; }
+    [Parameter] public string OwnerLabel { get; set; } = "This owner";
+
+    private ContainerReport? _report, _progress;
+    private IReadOnlyList<ContainerContents>? _list;
+    private readonly HashSet<(string, string)> _openGroups = [];
+    private ActionResult? _teleport;
+    private bool _teleporting;
+    private bool _listLoading;
+    private bool _loading;
+    private string? _error;
+    private string _view = "totals", _filter = "";
+    private int _page = 1;
+    /// <summary>16 rows of 16 tiles, as the site pages a clan's inventory.</summary>
+    private const int PageSize = 16 * 16;
+
+    private void FilterChanged(string value) { _filter = value ?? ""; _page = 1; }
+    private long _loadedFor;
+    private CancellationTokenSource? _cts;
+
+    private DateTime _countedAt;
+    private string? Subtitle => _report is { Done: true } r
+        ? $"{r.Containers:N0} containers · {r.Stacks:N0} stacks · {r.Totals.Count:N0} item types · {r.Followers?.Count ?? 0:N0} followers · counted live at {_countedAt:HH:mm:ss}"
+        : "Everything in the containers and crafting stations, read live from the server";
+
+    private double Progress => _progress is not { } p ? 0 : p.Scanning ? p.Scanned * 50 : 50 + (p.Containers == 0 ? 50 : 50.0 * p.Read / p.Containers);
+
+    private string ProgressText => _progress is not { } p ? "Asking the server…"
+        : p.Scanning ? $"Finding containers and followers… {p.Containers:N0} containers so far"
+        : $"Reading containers… {p.Read:N0} of {p.Containers:N0}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (OwnerId != _loadedFor)
+            await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (State.Admin is not { HasDll: true } admin)
+            return;
+        _cts?.Cancel();
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
+        _loadedFor = OwnerId;
+        _loading = true;
+        _error = null;
+        _progress = null;
+        _report = null;
+        StateHasChanged();
+        try
+        {
+            var report = await admin.ContainersAsync(OwnerId, new Progress<ContainerReport>(p => { _progress = p; StateHasChanged(); }), ct);
+            if (!ct.IsCancellationRequested)
+            {
+                _report = report;
+                _list = null;
+                _countedAt = DateTime.Now;
+                _page = 1;
+            }
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception ex) { _error = ex.Message; }
+        _loading = false;
+        StateHasChanged();
+    }
+
+    private void ToggleGroup((string, string) key)
+    {
+        if (!_openGroups.Remove(key))
+            _openGroups.Add(key);
+    }
+
+    /// <summary>Puts the admin's own character beside a follower: its spot, a little higher so they don't land inside it.</summary>
+    private async Task TeleportMeAsync(ClanFollower follower, WorldPoint at)
+    {
+        _teleporting = true;
+        try
+        {
+            _teleport = await State.RunAsync($"Teleport me · {follower.Name}", async admin =>
+                await admin.TeleportAsync(await admin.AdminAsync(), at with { Z = at.Z + 150 }));
+        }
+        finally { _teleporting = false; }
+    }
+
+    private async Task ViewChanged(string view)
+    {
+        _view = view;
+        if (view != "containers" || _list is not null || _report is not { Done: true } report || State.Admin is null)
+            return;
+        _listLoading = true;
+        StateHasChanged();
+        try { _list = await State.Admin.ContainerListAsync(report, _cts?.Token ?? default); }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { _error = ex.Message; }
+        _listLoading = false;
+    }
+
+    private bool Matches(ContainerTotal total) => Matches(total.Name, total.TemplateId);
+
+    private bool Matches(string name, long id) =>
+        _filter.Length == 0 || name.Contains(_filter, StringComparison.OrdinalIgnoreCase) || id.ToString() == _filter.Trim();
+
+    private static string Short(int count) => count >= 10_000 ? $"{count / 1000}k" : count.ToString();
+
+    private static string Compartment(string member) => member switch
+    {
+        "CraftingIngredientsInventory" => "crafting ingredients",
+        "ThrallInventory" or "ArtisanThrallInventory" => "thrall slot",
+        "ArtisanRecipeInventory" => "recipe slot",
+        _ => member.Replace("Inventory", "").ToLowerInvariant()
+    };
+
+    private Task CopyTeleport(WorldPoint at) => Copy(at.TeleportCommand);
+
+    private async Task Copy(string text)
+    {
+        await JS.InvokeVoidAsync("craApp.copy", text);
+        Snackbar.Add($"Copied {text}", Severity.Info);
+    }
+
+    public void Dispose() => _cts?.Cancel();
+}

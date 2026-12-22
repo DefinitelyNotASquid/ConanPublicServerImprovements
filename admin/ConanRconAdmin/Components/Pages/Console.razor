@@ -1,0 +1,119 @@
+@page "/console"
+@implements IDisposable
+@inject AppState State
+@inject IJSRuntime JS
+@inject IDialogService Dialogs
+
+<div class="adm-page">
+    <AdminPageHeader Title="RCON console" Description="Any RCON command, as is. Up and down recall what you typed. Try help, listplayers, or cpsi help with the DLL.">
+        <Actions>
+            <MudSwitch T="bool" @bind-Value="_showTraffic" Label="Show the app's own commands" Color="Color.Primary" />
+            <MudButton Variant="Variant.Text" OnClick="() => _lines.Clear()">Clear</MudButton>
+        </Actions>
+    </AdminPageHeader>
+    <NeedServer>
+        <AdminCard Flush>
+            <div class="app-console" @ref="_output">
+                @foreach (var line in Lines)
+                {
+                    <div class="line">
+                        <div class="cmd">@line.At.ToString("HH:mm:ss") &gt; @line.Command</div>
+                        @if (line.Error is not null) { <div class="err">@line.Error</div> }
+                        else { <div>@line.Reply</div> }
+                    </div>
+                }
+            </div>
+            <div class="adm-card-body adm-row" style="align-items: center">
+                <MudTextField @ref="_input" @bind-Value="_command" Placeholder="Command" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate
+                              OnKeyDown="KeyAsync" Adornment="Adornment.Start" AdornmentText="&gt;" Class="adm-mono" Disabled="_busy" />
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SendAsync" Disabled="_busy" Style="height: 40px">Send</MudButton>
+            </div>
+        </AdminCard>
+    </NeedServer>
+</div>
+
+@code {
+    private readonly List<ConsoleLine> _lines = [];
+    private readonly List<string> _history = [];
+    private int _historyIndex;
+    private string _command = "";
+    private bool _busy, _showTraffic, _scroll;
+    private ElementReference _output;
+    private MudTextField<string>? _input;
+
+    private static readonly string[] Dangerous = ["shutdown", "restart", "sql delete", "sql update", "sql drop", "sql insert", "buildingquery destroy", "buildingdestroy"];
+
+    private IEnumerable<ConsoleLine> Lines
+    {
+        get
+        {
+            if (!_showTraffic)
+                return _lines;
+            lock (State.Traffic)
+                return State.Traffic.ToList();
+        }
+    }
+
+    protected override void OnInitialized() => State.Changed += OnChanged;
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_scroll || firstRender)
+        {
+            _scroll = false;
+            await JS.InvokeVoidAsync("craApp.scrollToEnd", _output);
+        }
+    }
+
+    private async Task KeyAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+            await SendAsync();
+        else if (e.Key == "ArrowUp" && _history.Count > 0)
+        {
+            _historyIndex = Math.Max(0, _historyIndex - 1);
+            _command = _history[_historyIndex];
+        }
+        else if (e.Key == "ArrowDown" && _history.Count > 0)
+        {
+            _historyIndex = Math.Min(_history.Count, _historyIndex + 1);
+            _command = _historyIndex < _history.Count ? _history[_historyIndex] : "";
+        }
+    }
+
+    private async Task SendAsync()
+    {
+        var command = _command.Trim();
+        if (command.Length == 0 || State.Admin is null)
+            return;
+        var lower = string.Join(' ', command.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        if (Dangerous.Any(d => lower.StartsWith(d, StringComparison.Ordinal))
+            && await Dialogs.ShowMessageBoxAsync("Are you sure?", $"\"{command}\" changes the server or its database. Send it?", "Send", cancelText: "Cancel") != true)
+            return;
+        _history.Remove(command);
+        _history.Add(command);
+        _historyIndex = _history.Count;
+        _busy = true;
+        try
+        {
+            var reply = await State.Admin.RawAsync(command);
+            _lines.Add(new ConsoleLine(DateTimeOffset.Now, command, reply, null));
+            State.Log.Add(new LogEntry(DateTimeOffset.Now, "Console", command, true, reply));
+        }
+        catch (Exception ex)
+        {
+            _lines.Add(new ConsoleLine(DateTimeOffset.Now, command, null, ex.Message));
+        }
+        _busy = false;
+        _command = "";
+        _scroll = true;
+        if (_input is not null)
+        {
+            await _input.FocusAsync();
+        }
+    }
+
+    public void Dispose() => State.Changed -= OnChanged;
+}

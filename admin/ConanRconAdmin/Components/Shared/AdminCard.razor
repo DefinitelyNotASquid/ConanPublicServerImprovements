@@ -1,0 +1,33 @@
+<MudPaper Class="@($"adm-card {Class}")" Elevation="0" Style="@Style">
+    @if (Title is not null || Actions is not null)
+    {
+        <div class="adm-card-head">
+            <div class="adm-card-head-text">
+                @if (Title is not null)
+                {
+                    <h2 class="adm-card-title">
+                        @if (Icon is not null) { <MudIcon Icon="@Icon" /> }
+                        @Title
+                    </h2>
+                }
+                @if (Subtitle is not null) { <p class="adm-card-sub">@Subtitle</p> }
+            </div>
+            @if (Actions is not null) { <div class="adm-actions">@Actions</div> }
+        </div>
+    }
+    <div class="@(Flush ? "adm-card-body flush" : "adm-card-body")">@ChildContent</div>
+    @if (Footer is not null) { <div class="adm-card-foot">@Footer</div> }
+</MudPaper>
+
+@code {
+    [Parameter] public string? Title { get; set; }
+    [Parameter] public string? Subtitle { get; set; }
+    [Parameter] public string? Icon { get; set; }
+    /// <summary>Removes body padding, for tables and lists that run to the card's edges.</summary>
+    [Parameter] public bool Flush { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public string? Style { get; set; }
+    [Parameter] public RenderFragment? Actions { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? Footer { get; set; }
+}

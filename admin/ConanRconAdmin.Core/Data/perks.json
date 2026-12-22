@@ -1,0 +1,434 @@
+[
+{
+"id": "Strength_5",
+"name": "Heavy Blows",
+"description": "Heavy and special attacks deal 10% more damage.",
+"icon": "7f4638cd225ac178b114.png",
+"attribute": "Strength",
+"threshold": 5,
+"corrupted": false
+},
+{
+"id": "Strength_10a",
+"name": "Second Skin",
+"description": "Equipped armor weighs 25% less.",
+"icon": "b6511eba8723d6cbb13d.png",
+"attribute": "Strength",
+"threshold": 10,
+"corrupted": false
+},
+{
+"id": "Strength_10b",
+"name": "Combo Master",
+"description": "Combo finishers deal 20% more damage.",
+"icon": "0bbe39fe5c9cc7ed44a6.png",
+"attribute": "Strength",
+"threshold": 10,
+"corrupted": false
+},
+{
+"id": "Strength_15",
+"name": "Berserker",
+"description": "While below 50% health, you deal 25% more damage and gain 100 armor.",
+"icon": "601cbd05c2add1c38d7d.png",
+"attribute": "Strength",
+"threshold": 15,
+"corrupted": false
+},
+{
+"id": "Strength_20a",
+"name": "Crushing Swings",
+"description": "Your heavy attacks stagger for 25% longer and no longer rebound off shields.",
+"icon": "bf5d6ab18f211a0850bb.png",
+"attribute": "Strength",
+"threshold": 20,
+"corrupted": false
+},
+{
+"id": "Strength_20b",
+"name": "Blood-mad Berserker",
+"description": "While below 25% health, you cannot be staggered or knocked down, your damage is increased by an additional 10%, and your armor is increased by an additional 50.",
+"icon": "37b702322d1aaf5da56e.png",
+"attribute": "Strength",
+"threshold": 20,
+"corrupted": false
+},
+{
+"id": "Agility_5",
+"name": "Backstab",
+"description": "Deal 15% increased damage when attacking from behind.",
+"icon": "7f4638cd225ac178b114.png",
+"attribute": "Agility",
+"threshold": 5,
+"corrupted": false
+},
+{
+"id": "Agility_10a",
+"name": "Precision Strike",
+"description": "10% additional armor penetration while carrying a medium or lighter load.",
+"icon": "b6511eba8723d6cbb13d.png",
+"attribute": "Agility",
+"threshold": 10,
+"corrupted": false
+},
+{
+"id": "Agility_10b",
+"name": "Dead Shot",
+"description": "Arrows and thrown weapons travel twice as quickly and deal 15% more damage to distant targets.",
+"icon": "0bbe39fe5c9cc7ed44a6.png",
+"attribute": "Agility",
+"threshold": 10,
+"corrupted": false
+},
+{
+"id": "Grit_15",
+"name": "Quickfooted",
+"description": "Jogging, sprinting, jumping, swimming, and climbing cost less stamina and are faster.",
+"icon": "601cbd05c2add1c38d7d.png",
+"attribute": "Grit",
+"threshold": 15,
+"corrupted": false
+},
+{
+"id": "Agility_20a",
+"name": "Rolling Thrust",
+"description": "After dodging, your next damaging attack has 25% increased penetration.",
+"icon": "bf5d6ab18f211a0850bb.png",
+"attribute": "Agility",
+"threshold": 20,
+"corrupted": false
+},
+{
+"id": "Agility_20b",
+"name": "Extended Leap",
+"description": "Jump while in the air to do a second jump.",
+"icon": "37b702322d1aaf5da56e.png",
+"attribute": "Agility",
+"threshold": 20,
+"corrupted": false
+},
+{
+"id": "Vitality_5",
+"name": "Fierce Vitality",
+"description": "You gain passive health regeneration.",
+"icon": "7f4638cd225ac178b114.png",
+"attribute": "Vitality",
+"threshold": 5,
+"corrupted": false
+},
+{
+"id": "Vitality_10a",
+"name": "Fast Healer",
+"description": "You receive 50% increased healing from healing effects.",
+"icon": "b6511eba8723d6cbb13d.png",
+"attribute": "Vitality",
+"threshold": 10,
+"corrupted": false
+},
+{
+"id": "Vitality_10b",
+"name": "Resurgence",
+"description": "Receive a one time healing effect when your health drops below 50%. Can be received again after being fully healed.",
+"icon": "0bbe39fe5c9cc7ed44a6.png",
+"attribute": "Vitality",
+"threshold": 10,
+"corrupted": false
+},
+{
+"id": "Vitality_15",
+"name": "Robust",
+"description": "Increases maximum health by 100.",
+"icon": "601cbd05c2add1c38d7d.png",
+"attribute": "Vitality",
+"threshold": 15,
+"corrupted": false
+},
+{
+"id": "Vitality_20a",
+"name": "Glutton for Punishment",
+"description": "When you take damage, you regenerate the last instance of damage taken over 15 seconds.",
+"icon": "bf5d6ab18f211a0850bb.png",
+"attribute": "Vitality",
+"threshold": 20,
+"corrupted": false
+},
+{
+"id": "Vitality_20b",
+"name": "Last Stand",
+"description": "When your health drops below 50%, you remove all negative effects and gain 95% damage mitigation for a short time.",
+"icon": "37b702322d1aaf5da56e.png",
+"attribute": "Vitality",
+"threshold": 20,
+"corrupted": false
+},
+{
+"id": "Leadership_5",
+"name": "Irritate",
+"description": "Active followers will goad enemies, attempting to force them to attack your follower.",
+"icon": "7f4638cd225ac178b114.png",
+"attribute": "Leadership",
+"threshold": 5,
+"corrupted": false
+},
+{
+"id": "Leadership_10a",
+"name": "Healthy Diet",
+"description": "Your active followers gain passive health regeneration when not engaged in combat.",
+"icon": "b6511eba8723d6cbb13d.png",
+"attribute": "Leadership",
+"threshold": 10,
+"corrupted": false
+},
+{
+"id": "Leadership_10b",
+"name": "Commanding Presence",
+"description": "Your active followers are inspired by your battle prowess and have their health restored when you deal damage in combat.",
+"icon": "0bbe39fe5c9cc7ed44a6.png",
+"attribute": "Leadership",
+"threshold": 10,
+"corrupted": false
+},
+{
+"id": "Leadership_15",
+"name": "Attentive Care",
+"description": "Your active followers receive 50% increased healing.",
+"icon": "601cbd05c2add1c38d7d.png",
+"attribute": "Leadership",
+"threshold": 15,
+"corrupted": false
+},
+{
+"id": "Leadership_20a",
+"name": "War Party",
+"description": "Maximum followers increased by 1, however your statistics no longer influence your follower's damage output.",
+"icon": "bf5d6ab18f211a0850bb.png",
+"attribute": "Leadership",
+"threshold": 20,
+"corrupted": false
+},
+{
+"id": "Leadership_20b",
+"name": "Well-Trained",
+"description": "Your active followers have increased attributes.",
+"icon": "37b702322d1aaf5da56e.png",
+"attribute": "Leadership",
+"threshold": 20,
+"corrupted": false
+},
+{
+"id": "Grit_5",
+"name": "Tenacity",
+"description": "Increases your armor by 40 and stamina by 20.",
+"icon": "7f4638cd225ac178b114.png",
+"attribute": "Grit",
+"threshold": 5,
+"corrupted": false
+},
+{
+"id": "Grit_10a",
+"name": "Stout",
+"description": "Increases your Armor by 1/5 of your current stamina.",
+"icon": "b6511eba8723d6cbb13d.png",
+"attribute": "Grit",
+"threshold": 10,
+"corrupted": false
+},
+{
+"id": "Grit_10b",
+"name": "Endurance",
+"description": "Your stamina regenerates 25% faster.",
+"icon": "0bbe39fe5c9cc7ed44a6.png",
+"attribute": "Grit",
+"threshold": 10,
+"corrupted": false
+},
+{
+"id": "Agility_15",
+"name": "Defensive Posture",
+"description": "Incoming damage is reduced by 15% while you are attacking or blocking.",
+"icon": "601cbd05c2add1c38d7d.png",
+"attribute": "Agility",
+"threshold": 15,
+"corrupted": false
+},
+{
+"id": "Grit_20a",
+"name": "Steel Thewed",
+"description": "You cannot take more than 33% of your maximum health in damage per hit.",
+"icon": "bf5d6ab18f211a0850bb.png",
+"attribute": "Grit",
+"threshold": 20,
+"corrupted": false
+},
+{
+"id": "Grit_20b",
+"name": "Shield Master",
+"description": "You can block unblockable attacks at a higher stamina cost and you react twice as quickly after successfully blocking.",
+"icon": "37b702322d1aaf5da56e.png",
+"attribute": "Grit",
+"threshold": 20,
+"corrupted": false
+},
+{
+"id": "Resourcefulness_5",
+"name": "Survivalist",
+"description": "Tools lose durability half as quickly and hunger and thirst deplete 33% slower.",
+"icon": "7f4638cd225ac178b114.png",
+"attribute": "Resourcefulness",
+"threshold": 5,
+"corrupted": false
+},
+{
+"id": "Resourcefulness_10a",
+"name": "Careful Harvest",
+"description": "You are twice as likely to gather rare resources when harvesting.",
+"icon": "b6511eba8723d6cbb13d.png",
+"attribute": "Resourcefulness",
+"threshold": 10,
+"corrupted": false
+},
+{
+"id": "Resourcefulness_10b",
+"name": "Efficient Harvest",
+"description": "Final hit when harvesting grants twice as many resources.",
+"icon": "0bbe39fe5c9cc7ed44a6.png",
+"attribute": "Resourcefulness",
+"threshold": 10,
+"corrupted": false
+},
+{
+"id": "Resourcefulness_15",
+"name": "Hard Worker",
+"description": "You harvest resource nodes twice as fast.",
+"icon": "601cbd05c2add1c38d7d.png",
+"attribute": "Resourcefulness",
+"threshold": 15,
+"corrupted": false
+},
+{
+"id": "Resourcefulness_20a",
+"name": "Structural Integrity",
+"description": "Structures you build are 25% more stable.",
+"icon": "bf5d6ab18f211a0850bb.png",
+"attribute": "Resourcefulness",
+"threshold": 20,
+"corrupted": false
+},
+{
+"id": "Resourcefulness_20b",
+"name": "Beast of Burden",
+"description": "When over-encumbered, you can dodge and move at full speed.",
+"icon": "37b702322d1aaf5da56e.png",
+"attribute": "Resourcefulness",
+"threshold": 20,
+"corrupted": false
+},
+{
+"id": "Corrupted_Leadership_5",
+"name": "Frenzy",
+"description": "When you deal damage in combat your followers enter a Frenzied state. Frenzied followers deal 3% increased damage for each corrupted Authority attribute.",
+"icon": "17a16f0a54908a8fd570.png",
+"attribute": "Leadership",
+"threshold": 5,
+"corrupted": true
+},
+{
+"id": "Corrupted_Leadership_10",
+"name": "Flesh Bond",
+"description": "Damage taken by you is split between you and your followers.",
+"icon": "84f8f56623f4388fd0d5.png",
+"attribute": "Leadership",
+"threshold": 10,
+"corrupted": true
+},
+{
+"id": "Corrupted_Leadership_15",
+"name": "Devour",
+"description": "Damage dealt by your followers heals you.",
+"icon": "d3c7cd7318e212aa8791.png",
+"attribute": "Leadership",
+"threshold": 15,
+"corrupted": true
+},
+{
+"id": "Corrupted_Leadership_20",
+"name": "Demon Lord",
+"description": "When dealing damage, there is a chance for an uncontrolled demonic entity to appear to attack your foes temporarily.",
+"icon": "cdf839e97b2b75c7720f.png",
+"attribute": "Leadership",
+"threshold": 20,
+"corrupted": true
+},
+{
+"id": "Corrupted_Strength_5",
+"name": "Scourge",
+"description": "Deal additional damage that scales with your corrupted Strength.",
+"icon": "17a16f0a54908a8fd570.png",
+"attribute": "Strength",
+"threshold": 5,
+"corrupted": true
+},
+{
+"id": "Corrupted_Strength_10",
+"name": "Mule Kick",
+"description": "Your kick knocks back enemies farther and knocks them down.",
+"icon": "84f8f56623f4388fd0d5.png",
+"attribute": "Strength",
+"threshold": 10,
+"corrupted": true
+},
+{
+"id": "Corrupted_Strength_15",
+"name": "Wrack",
+"description": "The blows from your strikes numb your opponents, reducing their damage potential.",
+"icon": "d3c7cd7318e212aa8791.png",
+"attribute": "Strength",
+"threshold": 15,
+"corrupted": true
+},
+{
+"id": "Corrupted_Strength_20",
+"name": "Desecrate",
+"description": "Chance when dealing damage to cause a blast of corruption to vent from the earth, knocking down and damaging enemies.",
+"icon": "cdf839e97b2b75c7720f.png",
+"attribute": "Strength",
+"threshold": 20,
+"corrupted": true
+},
+{
+"id": "Corrupted_Vitality_5",
+"name": "Grotesque Excrescence",
+"description": "You gain passive health regeneration that scales with your corrupted Vitality.",
+"icon": "17a16f0a54908a8fd570.png",
+"attribute": "Vitality",
+"threshold": 5,
+"corrupted": true
+},
+{
+"id": "Corrupted_Vitality_10",
+"name": "Twisted Flesh",
+"description": "You have a chance to deflect damage. The chance scales with your corrupted Vitality.",
+"icon": "84f8f56623f4388fd0d5.png",
+"attribute": "Vitality",
+"threshold": 10,
+"corrupted": true
+},
+{
+"id": "Corrupted_Vitality_15",
+"name": "Petrified",
+"description": "You are immune to bleed, poison, disease, and sunder effects.",
+"icon": "d3c7cd7318e212aa8791.png",
+"attribute": "Vitality",
+"threshold": 15,
+"corrupted": true
+},
+{
+"id": "Corrupted_Vitality_20",
+"name": "Tainted Vessel",
+"description": "When you take damage you expel corruption, dealing damage in an area around you or corrupting enemies around you if they can receive corruption.",
+"icon": "cdf839e97b2b75c7720f.png",
+"attribute": "Vitality",
+"threshold": 20,
+"corrupted": true
+}
+]

@@ -1,0 +1,231 @@
+@* Every action on one online player. Each runs through AppState so it lands in the activity log. *@
+@inject AppState State
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
+
+<DllNote Group="PlayerHelp" Text="Kill, teleport and send home fall back to Conan's console commands without the DLL, which can't confirm they worked;" />
+<div class="adm-grid">
+    <AdminCard Class="adm-span-6" Title="Move" Icon="@Icons.Material.Filled.OpenWith">
+        <div class="adm-stack">
+            <div class="adm-actions">
+                <MudButton Variant="Variant.Outlined" OnClick="ToMeAsync" Disabled="_busy" StartIcon="@Icons.Material.Filled.CallReceived">Summon to me</MudButton>
+                <MudButton Variant="Variant.Outlined" OnClick="GoToAsync" Disabled="_busy" StartIcon="@Icons.Material.Filled.CallMade">Teleport me to them</MudButton>
+            </div>
+            <div class="adm-row">
+                <MudTextField @bind-Value="_coords" Label="X Y Z" Placeholder="e.g. -12345 67890 -1500" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudButton Variant="Variant.Outlined" OnClick="TeleportAsync" Disabled="_busy" Style="height: 40px">Teleport</MudButton>
+            </div>
+            <div class="adm-row">
+                <MudSelect T="long?" @bind-Value="_bed" Label="@(_beds is null ? "Beds (load to choose)" : $"Beds ({_beds.Count})")" Variant="Variant.Outlined" Margin="Margin.Dense"
+                           OpenChanged="@(async open => { if (open) await LoadBedsAsync(); })">
+                    @foreach (var bed in _beds ?? [])
+                    {
+                        <MudSelectItem T="long?" Value="bed.ObjectId">@BedName(bed)</MudSelectItem>
+                    }
+                </MudSelect>
+                <MudButton Variant="Variant.Outlined" OnClick="SendHomeAsync" Disabled="_busy || _bed is null" Style="height: 40px" StartIcon="@Icons.Material.Filled.Bed">Send home</MudButton>
+            </div>
+            <ResultLine Result="_moveResult" />
+        </div>
+    </AdminCard>
+
+    <AdminCard Class="adm-span-6" Title="Message" Icon="@Icons.Material.Filled.Chat">
+        <div class="adm-stack">
+            <MudTextField @bind-Value="_message" Label="@($"To {Player.CharName}")" Variant="Variant.Outlined" Margin="Margin.Dense" Lines="2" />
+            <div class="adm-actions">
+                <MudButton Variant="Variant.Outlined" OnClick="() => MessageAsync(false)" Disabled="_busy" StartIcon="@Icons.Material.Filled.ChatBubbleOutline">Chat line</MudButton>
+                <MudButton Variant="Variant.Outlined" OnClick="() => MessageAsync(true)" Disabled="_busy" StartIcon="@Icons.Material.Filled.Announcement">Pop-up</MudButton>
+            </div>
+            <ResultLine Result="_messageResult" />
+        </div>
+    </AdminCard>
+
+    <AdminCard Class="adm-span-6" Title="Character" Icon="@Icons.Material.Filled.Person">
+        <div class="adm-stack">
+            <div class="adm-row">
+                <MudNumericField T="int" @bind-Value="_level" Label="Level" Min="1" Max="300" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 140px" />
+                <MudButton Variant="Variant.Outlined" OnClick="SetLevelAsync" Disabled="_busy" Style="height: 40px">Set level</MudButton>
+            </div>
+            <div class="adm-actions">
+                <MudButton Variant="Variant.Outlined" OnClick="() => FreezeAsync(true)" Disabled="_busy" StartIcon="@Icons.Material.Filled.AcUnit">Freeze</MudButton>
+                @if (Player.CharacterId is { } heldId && State.IsHeld(heldId)) { <MudChip T="string" Size="Size.Small" Color="Color.Info">held</MudChip> }
+                <MudButton Variant="Variant.Outlined" OnClick="() => FreezeAsync(false)" Disabled="_busy">Unfreeze</MudButton>
+                <MudButton Variant="Variant.Outlined" Color="Color.Error" OnClick="KillAsync" Disabled="_busy" StartIcon="@Icons.Material.Filled.Dangerous">Kill</MudButton>
+            </div>
+            <ResultLine Result="_charResult" />
+        </div>
+    </AdminCard>
+
+    <AdminCard Class="adm-span-6" Title="Give and teach" Icon="@Icons.Material.Filled.CardGiftcard">
+        <div class="adm-stack">
+            <div class="adm-row">
+                <MudAutocomplete T="ItemInfo" @bind-Value="_item" SearchFunc="SearchItems" ToStringFunc="@(i => i is null ? "" : $"{i.Name} ({i.Id})")"
+                                 Label="Item (name or ID)" Variant="Variant.Outlined" Margin="Margin.Dense" MaxItems="50" ResetValueOnEmptyText>
+                    <ItemTemplate Context="option"><span class="app-item"><img class="app-item-icon" src="@option.IconUrl" alt="" loading="lazy" />@option.Name <span class="adm-muted adm-mono">@option.Id</span></span></ItemTemplate>
+                </MudAutocomplete>
+                <MudNumericField T="int" @bind-Value="_count" Label="Count" Min="1" Max="10000" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 110px" />
+                <MudButton Variant="Variant.Outlined" OnClick="GiveAsync" Disabled="_busy || _item is null" Style="height: 40px">Give</MudButton>
+            </div>
+            <div class="adm-row">
+                <MudNumericField T="long?" @bind-Value="_learnId" Label="Feat or recipe ID" Variant="Variant.Outlined" Margin="Margin.Dense" HideSpinButtons />
+                <MudButton Variant="Variant.Outlined" OnClick="() => LearnAsync(true)" Disabled="_busy || _learnId is null" Style="height: 40px">Learn feat</MudButton>
+                <MudButton Variant="Variant.Outlined" OnClick="() => LearnAsync(false)" Disabled="_busy || _learnId is null" Style="height: 40px">Learn recipe</MudButton>
+                <MudButton Variant="Variant.Text" OnClick="KnowsAsync" Disabled="_busy || _learnId is null" Style="height: 40px">Check</MudButton>
+            </div>
+            <ResultLine Result="_giveResult" />
+        </div>
+    </AdminCard>
+
+    <AdminCard Class="adm-span-12" Title="Moderation" Icon="@Icons.Material.Filled.Gavel">
+        <div class="adm-stack">
+            <MudTextField @bind-Value="_reason" Label="Reason (shown to the player on kick; kept in this app's log)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            <div class="adm-actions">
+                <MudButton Variant="Variant.Outlined" Color="Color.Warning" OnClick="KickAsync" Disabled="_busy" StartIcon="@Icons.Material.Filled.Logout">Kick</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="BanAsync" Disabled="_busy" StartIcon="@Icons.Material.Filled.Block">Ban</MudButton>
+                <MudButton Variant="Variant.Outlined" OnClick="() => WhitelistAsync(true)" Disabled="_busy">Add to whitelist</MudButton>
+            </div>
+            <ResultLine Result="_modResult" />
+        </div>
+    </AdminCard>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public OnlinePlayer Player { get; set; } = null!;
+
+    private bool _busy;
+    private string _coords = "", _message = "", _reason = "";
+    private int _level = 60, _count = 1;
+    private long? _bed, _learnId;
+    private ItemInfo? _item;
+    private IReadOnlyList<Bed>? _beds;
+    private string? _bedsFor;
+    private ActionResult? _moveResult, _messageResult, _charResult, _giveResult, _modResult;
+
+    protected override void OnParametersSet()
+    {
+        if (_bedsFor != Player.UserId)
+        {
+            _beds = null;
+            _bed = null;
+            _bedsFor = Player.UserId;
+            _moveResult = _messageResult = _charResult = _giveResult = _modResult = null;
+            _level = Player.Level ?? 60;
+        }
+    }
+
+    private async Task<ActionResult> Run(string title, Func<ServerAdmin, Task<ActionResult>> action)
+    {
+        _busy = true;
+        StateHasChanged();
+        try { return await State.RunAsync($"{title} · {Player.CharName}", action); }
+        finally { _busy = false; }
+    }
+
+    private async Task<bool> Confirm(string title, string text, string yes) =>
+        await Dialogs.ShowMessageBoxAsync(title, text, yes, cancelText: "Cancel") == true;
+
+    private async Task ToMeAsync() =>
+        _moveResult = await Run("Summon", async admin => await admin.TeleportToPlayerAsync(Player, await admin.AdminAsync()));
+
+    private async Task GoToAsync() =>
+        _moveResult = await Run("Teleport to", async admin => await admin.TeleportToPlayerAsync(await admin.AdminAsync(), Player));
+
+    private async Task TeleportAsync()
+    {
+        var parts = _coords.Replace(",", " ").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 3 || !parts.All(p => double.TryParse(p, NumberStyles.Float, CultureInfo.InvariantCulture, out _)))
+        {
+            _moveResult = ActionResult.Failed("Enter three numbers: X Y Z.");
+            return;
+        }
+        var v = parts.Select(p => double.Parse(p, CultureInfo.InvariantCulture)).ToArray();
+        _moveResult = await Run("Teleport", admin => admin.TeleportAsync(Player, new WorldPoint(v[0], v[1], v[2])));
+    }
+
+    private async Task LoadBedsAsync()
+    {
+        if (_beds is not null || State.Admin is null || Player.CharacterId is not { } id)
+            return;
+        try { _beds = await State.Admin.BedsAsync(id, Player.ClanId); }
+        catch (Exception ex) { _moveResult = ActionResult.Failed(ex.Message); _beds = []; }
+        StateHasChanged();
+    }
+
+    private static string BedName(Bed bed) =>
+        $"{(bed.Class.Contains("Bedroll", StringComparison.OrdinalIgnoreCase) ? "Bedroll" : "Bed")} at {bed.Position.X:0}, {bed.Position.Y:0}{(bed.Clan ? " (clan)" : "")}";
+
+    private async Task SendHomeAsync()
+    {
+        if (_beds?.FirstOrDefault(b => b.ObjectId == _bed) is not { } bed)
+            return;
+        // A little above the bed so the character doesn't land inside it.
+        var to = bed.Position with { Z = bed.Position.Z + 120 };
+        _moveResult = await Run("Send home", admin => admin.TeleportAsync(Player, to));
+    }
+
+    private async Task MessageAsync(bool popup) =>
+        _messageResult = await Run(popup ? "Pop-up" : "Message", admin => admin.MessageAsync(Player, _message, popup));
+
+    private async Task SetLevelAsync() => _charResult = await Run($"Set level {_level}", admin => admin.SetLevelAsync(Player, _level));
+
+    private async Task FreezeAsync(bool freeze)
+    {
+        _busy = true;
+        try { _charResult = await State.FreezeAsync(Player, freeze); }
+        finally { _busy = false; }
+    }
+
+    private async Task KillAsync()
+    {
+        if (await Confirm("Kill", $"Kill {Player.CharName}? They drop their gear where they stand.", "Kill"))
+            _charResult = await Run("Kill", admin => admin.KillAsync(Player));
+    }
+
+    private Task<IEnumerable<ItemInfo>> SearchItems(string text, CancellationToken ct) =>
+        Task.FromResult(string.IsNullOrWhiteSpace(text) ? Enumerable.Empty<ItemInfo>() : ItemCatalog.Search(text, 50));
+
+    private async Task GiveAsync()
+    {
+        if (_item is { } item)
+            _giveResult = await Run($"Give {_count} × {item.Name}", admin => admin.GiveItemAsync(Player, item.Id, _count));
+    }
+
+    private async Task LearnAsync(bool feat)
+    {
+        if (_learnId is { } id)
+            _giveResult = await Run(feat ? $"Learn feat {id}" : $"Learn recipe {id}", admin => admin.LearnAsync(Player, feat, id));
+    }
+
+    /// <summary>Asks the game whether they know it, as a feat first and then as a recipe.</summary>
+    private async Task KnowsAsync()
+    {
+        if (_learnId is not { } id || State.Admin is not { } admin)
+            return;
+        _busy = true;
+        try
+        {
+            var feat = await admin.KnowsAsync(Player, true, id);
+            var recipe = await admin.KnowsAsync(Player, false, id);
+            _giveResult = feat.Ok || recipe.Ok
+                ? ActionResult.Done($"{feat.Message} {recipe.Message}".Trim())
+                : ActionResult.Failed(feat.Message);
+        }
+        catch (Exception ex) { _giveResult = ActionResult.Failed(ex.Message); }
+        finally { _busy = false; }
+    }
+
+    private async Task KickAsync()
+    {
+        if (await Confirm("Kick", $"Kick {Player.CharName} from the server?", "Kick"))
+            _modResult = await Run("Kick", admin => admin.KickAsync(Player, _reason));
+    }
+
+    private async Task BanAsync()
+    {
+        if (await Confirm("Ban", $"Ban {Player.CharName} ({Player.PlatformId})? They are kicked and can't rejoin until unbanned.", "Ban"))
+            _modResult = await Run("Ban", admin => admin.BanAsync(Player.PlatformId, _reason, Player.CharName));
+    }
+
+    private async Task WhitelistAsync(bool add) =>
+        _modResult = await Run(add ? "Whitelist" : "Remove from whitelist", admin => admin.WhitelistAsync(Player.PlatformId, add));
+}

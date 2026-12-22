@@ -1,0 +1,64 @@
+@page "/settings"
+@inject AppState State
+@inject IDialogService Dialogs
+
+<div class="adm-page">
+    <AdminPageHeader Title="Settings" />
+    <div class="adm-grid">
+        <AdminCard Class="adm-span-6" Title="App" Icon="@Icons.Material.Filled.Tune">
+            <div class="adm-stack">
+                <MudSwitch T="bool" Value="State.Store.Settings.CheckForUpdates" ValueChanged="SetUpdates" Label="Check GitHub for a new version at start" Color="Color.Primary" />
+                <MudNumericField T="int" Value="State.Store.Settings.PlayerRefreshSeconds" ValueChanged="SetRefresh" Label="Refresh the player list every (seconds)"
+                                 Min="10" Max="600" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 280px" />
+                <div class="adm-actions">
+                    <MudButton Variant="Variant.Outlined" OnClick="CheckAsync" Disabled="_checking" StartIcon="@Icons.Material.Filled.SystemUpdateAlt">Check for updates now</MudButton>
+                    <MudButton Variant="Variant.Text" OnClick="WhatsNewAsync">What's new</MudButton>
+                </div>
+                @if (_check is not null) { <span>@_check</span> }
+            </div>
+        </AdminCard>
+        <AdminCard Class="adm-span-6" Title="About" Icon="@Icons.Material.Filled.Info">
+            <div class="adm-stack">
+                <span>Conan RCON Admin @UpdateChecker.CurrentVersion, part of <MudLink Href="@($"https://github.com/{UpdateChecker.Repository}")" Target="_blank">ConanPublicServerImprovements</MudLink>.</span>
+                <span class="adm-muted adm-small">Servers and settings are kept in <span class="adm-mono">@FileSystem.AppDataDirectory</span>. RCON passwords are encrypted for your Windows account.</span>
+                <span class="adm-muted adm-small">The app talks only to your servers, and to GitHub when checking for updates.</span>
+            </div>
+        </AdminCard>
+    </div>
+</div>
+
+@code {
+    private bool _checking;
+    private string? _check;
+
+    private void SetUpdates(bool on)
+    {
+        State.Store.Settings.CheckForUpdates = on;
+        State.Store.SaveSettings();
+    }
+
+    private void SetRefresh(int seconds)
+    {
+        State.Store.Settings.PlayerRefreshSeconds = Math.Clamp(seconds, 10, 600);
+        State.Store.SaveSettings();
+    }
+
+    private async Task CheckAsync()
+    {
+        _checking = true;
+        try
+        {
+            var update = await UpdateChecker.CheckAsync();
+            _check = update is null ? "You have the latest version." : $"Version {update.Version} is out: {update.Url}";
+        }
+        catch (Exception ex) { _check = $"Couldn't reach GitHub: {ex.Message}"; }
+        _checking = false;
+    }
+
+    private async Task WhatsNewAsync()
+    {
+        var html = string.Concat(Changelog.Entries.Select(entry =>
+            $"<b>{entry.Version}</b><ul>{string.Concat(entry.Notes.Select(n => $"<li>{System.Net.WebUtility.HtmlEncode(n)}</li>"))}</ul>"));
+        await Dialogs.ShowMessageBoxAsync("What's new", (MarkupString)html, "OK");
+    }
+}

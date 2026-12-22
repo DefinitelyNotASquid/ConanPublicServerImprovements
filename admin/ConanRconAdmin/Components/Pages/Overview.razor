@@ -1,0 +1,128 @@
+@page "/"
+@implements IDisposable
+@inject AppState State
+
+<div class="adm-page">
+    <AdminPageHeader Title="@(State.Server?.Name ?? "Overview")" Description="The server at a glance. Counts come from the game database, which the server saves every few minutes.">
+        <Actions>
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="LoadAsync" Disabled="_loading">Refresh</MudButton>
+        </Actions>
+    </AdminPageHeader>
+    <NeedServer>
+        @if (_loading) { <MudProgressLinear Indeterminate Color="Color.Primary" /> }
+        @if (_error is not null) { <MudAlert Severity="Severity.Error" Dense>@_error</MudAlert> }
+        @if (_dashboard is { } d)
+        {
+            <div class="adm-stats">
+                <AdminStat Label="Online" Value="@d.Online.ToString("N0")" Icon="@Icons.Material.Filled.People" Href="/players" />
+                <AdminStat Label="Characters" Value="@d.Characters.ToString("N0")" Icon="@Icons.Material.Filled.Person" Hint="@($"{d.Alive:N0} alive")" Href="/characters" />
+                <AdminStat Label="Active 7 days" Value="@d.Active7.ToString("N0")" Icon="@Icons.Material.Filled.Today" Hint="@($"{d.Active30:N0} in 30 days")" />
+                <AdminStat Label="Clans" Value="@d.Clans.ToString("N0")" Icon="@Icons.Material.Filled.Shield" Href="/clans" />
+                <AdminStat Label="Building pieces" Value="@d.BuildingPieces.ToString("N0")" Icon="@Icons.Material.Filled.HomeWork" Hint="@($"{d.Builders:N0} owners")" Href="/buildings" />
+                <AdminStat Label="Bans" Value="@d.Bans.ToString("N0")" Icon="@Icons.Material.Filled.Gavel" Href="/bans" />
+            </div>
+        }
+
+        <div class="adm-grid mt-4">
+            <AdminCard Class="adm-span-7" Title="ConanPublicServerImprovements" Icon="@Icons.Material.Filled.Extension"
+                       Subtitle="@(State.Admin?.Dll is { CommandsOff: false } dll ? $"Version {dll.Version}, server up {Uptime(dll.UptimeSeconds)}" : State.Admin?.Dll is not null ? "Installed, RCON commands off" : "Not installed on this server")" Flush>
+                @if (State.Admin?.Dll is { CommandsOff: true })
+                {
+                    <div class="adm-card-body adm-muted">
+                        The DLL is on this server but its RCON commands are switched off, so the app can't read its status or use it.
+                        Set <b>Enabled=true</b> under [RconCommands] in ConanPublicServerImprovements.ini on the server (it is re-read within seconds).
+                    </div>
+                }
+                else if (State.Admin?.Dll is { } status)
+                {
+                    <MudSimpleTable Dense Class="adm-table" Elevation="0">
+                        <thead><tr><th>Fix or feature</th><th>State</th><th>Since start</th></tr></thead>
+                        <tbody>
+                        @foreach (var feature in status.Features)
+                        {
+                            <tr>
+                                <td>@feature.Name</td>
+                                <td><MudChip T="string" Size="Size.Small" Color="@(feature.State == "on" ? Color.Success : feature.State == "off" ? Color.Default : Color.Warning)">@feature.State</MudChip>
+                                    @if (feature.Detail is not null) { <span class="adm-muted adm-small ml-1">@feature.Detail</span> }</td>
+                                <td class="adm-small">@string.Join(", ", feature.Counters.Select(c => $"{c.Value:N0} {Words(c.Key)}"))</td>
+                            </tr>
+                        }
+                        </tbody>
+                    </MudSimpleTable>
+                    <div class="adm-card-body adm-small adm-muted">
+                        Admin command groups: @string.Join(", ", status.Groups.Select(g => $"{g.Key} {(g.Value ? "on" : "off")}")).
+                        Groups are switched in ConanPublicServerImprovements.ini on the server.
+                    </div>
+                }
+                else
+                {
+                    <div class="adm-card-body adm-muted">
+                        Without the DLL the app uses Conan's own RCON commands. With it, player actions are checked by the server and
+                        you get live inventories, quests, journeys, world events and the fixes listed here.
+                        <MudLink Href="https://github.com/DefinitelyNotASquid/ConanPublicServerImprovements" Target="_blank">Get it on GitHub</MudLink>.
+                    </div>
+                }
+            </AdminCard>
+            <AdminCard Class="adm-span-5" Title="World events" Icon="@Icons.Material.Filled.AutoAwesome" Subtitle="Sorcerer events running now (needs the DLL)">
+                @if (_events is { } events)
+                {
+                    @if (events.Active.Count == 0) { <span class="adm-muted">None running.</span> }
+                    @foreach (var name in events.Active) { <MudChip T="string" Color="Color.Secondary" Size="Size.Small">@name</MudChip> }
+                    @if (events.Cooldown.Count > 0)
+                    {
+                        <div class="adm-label mt-3">Cooling down</div>
+                        @foreach (var name in events.Cooldown) { <MudChip T="string" Size="Size.Small">@name</MudChip> }
+                    }
+                }
+                else { <span class="adm-muted">—</span> }
+            </AdminCard>
+        </div>
+    </NeedServer>
+</div>
+
+@code {
+    private Dashboard? _dashboard;
+    private (IReadOnlyList<string> Active, IReadOnlyList<string> Cooldown)? _events;
+    private bool _loading;
+    private string? _error;
+    private Guid? _loadedFor;
+
+    protected override void OnInitialized() => State.Changed += OnChanged;
+
+    protected override async Task OnParametersSetAsync() => await LoadIfReadyAsync();
+
+    private void OnChanged() => _ = InvokeAsync(LoadIfReadyAsync);
+
+    private async Task LoadIfReadyAsync()
+    {
+        if (State.Connected && State.Server?.Id != _loadedFor && !_loading)
+            await LoadAsync();
+        StateHasChanged();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (State.Admin is not { } admin)
+            return;
+        _loading = true;
+        _error = null;
+        _loadedFor = State.Server?.Id;
+        StateHasChanged();
+        try
+        {
+            await admin.RefreshDllAsync();
+            _dashboard = await admin.DashboardAsync();
+            _events = admin.HasDll ? await admin.WorldEventsAsync() : null;
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        _loading = false;
+        StateHasChanged();
+    }
+
+    private static string Uptime(long seconds) => seconds >= 86_400 ? $"{seconds / 86_400}d {seconds / 3600 % 24}h" : $"{seconds / 3600}h {seconds / 60 % 60}m";
+
+    private static string Words(string key) =>
+        string.Concat(key.Select((c, i) => char.IsUpper(c) && i > 0 ? " " + char.ToLowerInvariant(c) : c.ToString()));
+
+    public void Dispose() => State.Changed -= OnChanged;
+}

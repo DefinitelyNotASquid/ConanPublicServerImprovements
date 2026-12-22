@@ -1,0 +1,164 @@
+@page "/servers"
+@inject AppState State
+@inject ISnackbar Snackbar
+@inject IDialogService Dialogs
+
+<div class="adm-page">
+    <AdminPageHeader Title="Servers" Description="The servers this app manages. The RCON password is in the server's Game.ini under [RconPlugin] RconPassword; it is stored encrypted for your Windows account and only ever sent to that server.">
+        <Actions>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="New">Add server</MudButton>
+        </Actions>
+    </AdminPageHeader>
+
+    <div class="adm-split">
+        <AdminCard Title="Saved servers" Icon="@Icons.Material.Filled.Dns" Flush>
+            @if (State.Store.Servers.Count == 0)
+            {
+                <AdminEmpty Icon="@Icons.Material.Outlined.Dns" Title="No servers yet" Text="Add your first server to start." />
+            }
+            <div class="adm-list">
+                @foreach (var server in State.Store.Servers)
+                {
+                    <button class="@($"adm-list-item {(_editing?.Id == server.Id ? "active" : "")}")" @onclick="() => Edit(server)">
+                        <span class="adm-avatar @(State.Server?.Id == server.Id && State.Connected ? "online" : "")">@Initial(server.Name)</span>
+                        <span class="adm-list-main">
+                            <span class="adm-list-title">@server.Name</span>
+                            <span class="adm-list-meta">@server.Host:@server.Port</span>
+                        </span>
+                        @if (State.Server?.Id == server.Id) { <span class="adm-list-side">in use</span> }
+                    </button>
+                }
+            </div>
+        </AdminCard>
+
+        @if (_editing is not null)
+        {
+            <AdminCard Title="@(_isNew ? "Add a server" : $"Edit {_editing.Name}")" Icon="@Icons.Material.Filled.Edit">
+                <div class="adm-stack">
+                    <MudTextField @bind-Value="_editing.Name" Label="Name (shown in the app only)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    <div class="adm-row">
+                        <MudTextField @bind-Value="_editing.Host" Label="Host or IP" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        <MudNumericField @bind-Value="_editing.Port" Label="RCON port" Variant="Variant.Outlined" Margin="Margin.Dense" Min="1" Max="65535" Style="max-width: 160px" />
+                        <MudNumericField @bind-Value="_editing.MaxKarma" Label="RCON karma limit" Variant="Variant.Outlined" Margin="Margin.Dense" Min="20" Max="100000" Style="max-width: 180px"
+                                         HelperText="RconMaxKarma in Game.ini; 60 if it isn't set. The app paces its commands to stay under it." />
+                    </div>
+                    <MudTextField @bind-Value="_password" Label="@(_isNew ? "RCON password" : "RCON password (leave empty to keep the saved one)")"
+                                  InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    <MudTextField @bind-Value="_editing.AdminCharacter" Label="Your character's name on this server (for teleport to / summon)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    <div class="adm-row">
+                        <MudTextField @bind-Value="_editing.FreezeCommand" Label="Freeze console command (optional)" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                      HelperText="@FreezeHelp" />
+                        <MudTextField @bind-Value="_editing.UnfreezeCommand" Label="Unfreeze console command (optional)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </div>
+                    <ResultLine Result="_test" />
+                    <div class="adm-actions">
+                        <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" StartIcon="@Icons.Material.Filled.NetworkCheck">Test connection</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy" StartIcon="@Icons.Material.Filled.Save">Save</MudButton>
+                        @if (!_isNew)
+                        {
+                            <MudSpacer />
+                            <MudButton Variant="Variant.Text" Color="Color.Error" OnClick="DeleteAsync" StartIcon="@Icons.Material.Filled.Delete">Delete</MudButton>
+                        }
+                    </div>
+                </div>
+            </AdminCard>
+        }
+    </div>
+</div>
+
+@code {
+    private const string FreezeHelp = "Sent as con \"account\" <command>. Leave empty and, with the DLL, the app holds the player in place instead.";
+    private ServerProfile? _editing;
+    private bool _isNew, _busy;
+    private string _password = "";
+    private ActionResult? _test;
+
+    protected override void OnInitialized()
+    {
+        if (State.Store.Servers.Count == 0)
+            New();
+    }
+
+    private static string Initial(string name) => name.Length > 0 ? name[..1].ToUpperInvariant() : "?";
+
+    private void New()
+    {
+        _editing = new ServerProfile { Name = "My server" };
+        _isNew = true;
+        _password = "";
+        _test = null;
+    }
+
+    private void Edit(ServerProfile server)
+    {
+        _editing = server.Copy();
+        _isNew = false;
+        _password = "";
+        _test = null;
+    }
+
+    private string PasswordFor(ServerProfile profile) =>
+        _password.Length > 0 ? _password : ServerStore.Unprotect(profile.ProtectedPassword);
+
+    private async Task TestAsync()
+    {
+        if (_editing is null)
+            return;
+        _busy = true;
+        try
+        {
+            await using var session = new ConanRconAdmin.Core.Rcon.RconSession(
+                new ConanRconAdmin.Core.Rcon.RconEndpoint(_editing.Host.Trim(), _editing.Port, PasswordFor(_editing), 10000, MaxKarma: _editing.MaxKarma));
+            await session.TestAsync();
+            var admin = new ServerAdmin(session, new ServerOptions());
+            var dll = await admin.RefreshDllAsync();
+            var players = await admin.OnlinePlayersAsync();
+            _test = ActionResult.Done($"Connected. {players.Count} online. " + (dll is null
+                ? "The ConanPublicServerImprovements DLL isn't installed: the app falls back to Conan's own commands."
+                : $"ConanPublicServerImprovements {dll.Version} is installed."));
+        }
+        catch (Exception ex)
+        {
+            _test = ActionResult.Failed(ex.Message);
+        }
+        _busy = false;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_editing is null)
+            return;
+        if (string.IsNullOrWhiteSpace(_editing.Name) || string.IsNullOrWhiteSpace(_editing.Host))
+        {
+            Snackbar.Add("A server needs a name and a host.", Severity.Warning);
+            return;
+        }
+        if (_isNew && _password.Length == 0)
+        {
+            Snackbar.Add("Enter the RCON password.", Severity.Warning);
+            return;
+        }
+        _editing.Host = _editing.Host.Trim();
+        if (_password.Length > 0)
+            _editing.ProtectedPassword = ServerStore.Protect(_password);
+        State.Store.Save(_editing);
+        Snackbar.Add($"Saved {_editing.Name}.", Severity.Success);
+        var saved = _editing;
+        _isNew = false;
+        _password = "";
+        if (State.Server is null || State.Server.Id == saved.Id)
+            await State.SelectAsync(saved);
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_editing is null)
+            return;
+        if (await Dialogs.ShowMessageBoxAsync("Delete server", $"Remove {_editing.Name} from this app? The server itself isn't touched.", "Delete", cancelText: "Cancel") != true)
+            return;
+        State.Store.Delete(_editing.Id);
+        if (State.Server?.Id == _editing.Id)
+            await State.SelectAsync(State.Store.Servers.FirstOrDefault());
+        _editing = null;
+    }
+}

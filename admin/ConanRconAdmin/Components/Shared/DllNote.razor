@@ -1,0 +1,20 @@
+@* Says what a feature needs when the DLL (or one of its command groups) isn't there. *@
+@inject AppState State
+@if (State.Admin is { } admin && (!admin.HasDll || (Group is not null && !admin.DllGroup(Group))))
+{
+    <MudAlert Severity="Severity.Info" Dense Variant="Variant.Outlined" Class="mb-3">
+        @if (!admin.HasDll)
+        {
+            <span>@(Text ?? "This works better with the ConanPublicServerImprovements DLL on the server:") checked results instead of Conan's "Successfully executed".</span>
+        }
+        else
+        {
+            <span>Turn on <b>@(admin.Dll!.CommandsOff ? $"Enabled=true and {Group}=true" : $"{Group}=true")</b> in the [RconCommands] section of ConanPublicServerImprovements.ini on the server to use the DLL for this.</span>
+        }
+    </MudAlert>
+}
+
+@code {
+    [Parameter] public string? Group { get; set; }
+    [Parameter] public string? Text { get; set; }
+}

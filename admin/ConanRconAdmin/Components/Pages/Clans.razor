@@ -1,0 +1,190 @@
+@page "/clans"
+@inject AppState State
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
+
+<div class="adm-page">
+    <AdminPageHeader Title="Clans" Description="Every clan with its leader, members and building pieces. With the DLL's Edits group on, renames happen live and a leader who is online is promoted live; everything else is written to the game database and read at the next restart.">
+        <Actions>
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="LoadAsync" Disabled="_loading">Refresh</MudButton>
+        </Actions>
+    </AdminPageHeader>
+    <NeedServer>
+        @if (_loading) { <MudProgressLinear Indeterminate Color="Color.Primary" /> }
+        @if (_error is not null) { <MudAlert Severity="Severity.Error" Dense>@_error</MudAlert> }
+        <div class="adm-split">
+            <AdminCard Title="@($"Clans ({_clans?.Count ?? 0})")" Icon="@Icons.Material.Filled.Shield" Flush Class="adm-sticky">
+                <div class="adm-card-body" style="padding-bottom: 8px">
+                    <MudTextField @bind-Value="_filter" Immediate Placeholder="Filter clans" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
+                                  Variant="Variant.Outlined" Margin="Margin.Dense" Clearable />
+                </div>
+                <div class="adm-list app-scroll">
+                    @foreach (var clan in Filtered)
+                    {
+                        <button class="@($"adm-list-item {(clan.Id == _selected?.Id ? "active" : "")}")" @onclick="() => SelectAsync(clan)">
+                            <span class="adm-avatar">@(clan.Name.Length > 0 ? clan.Name[..1].ToUpperInvariant() : "?")</span>
+                            <span class="adm-list-main">
+                                <span class="adm-list-title">@clan.Name</span>
+                                <span class="adm-list-meta">@clan.OwnerName · @clan.Members members</span>
+                            </span>
+                            <span class="adm-list-side">@clan.Pieces.ToString("N0") pcs</span>
+                        </button>
+                    }
+                </div>
+            </AdminCard>
+            @if (_selected is { } c)
+            {
+                <div class="adm-stack">
+                    <AdminCard Title="@c.Name" Icon="@Icons.Material.Filled.Shield" Subtitle="@($"Clan {c.Id} · led by {c.OwnerName} · {c.Pieces:N0} building pieces")">
+                        <div class="adm-stack">
+                            <MudAlert Severity="Severity.Info" Dense Variant="Variant.Outlined">@(State.Admin?.LiveEdits == true
+                                ? "Renames and promoting an online member happen live. Changing an offline leader or disbanding is written to the database: restart soon after, before the clan changes in game, or the game may save over it."
+                                : "The running game keeps clans in memory. Restart soon after a change, before the clan changes in game, or the game may save over it. Turn on Edits in the DLL for live renames.")</MudAlert>
+                            <div class="adm-row">
+                                <MudTextField @bind-Value="_name" Label="Clan name" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="64" />
+                                <MudButton Variant="Variant.Outlined" OnClick="RenameAsync" Style="height: 40px">Rename</MudButton>
+                            </div>
+                            <div class="adm-actions">
+                                <MudButton Variant="Variant.Outlined" Color="Color.Error" OnClick="() => DestroyAsync(c)" StartIcon="@Icons.Material.Filled.DeleteSweep">Remove clan's buildings</MudButton>
+                                <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="() => DisbandAsync(c)" StartIcon="@Icons.Material.Filled.GroupOff">Disband</MudButton>
+                            </div>
+                            <ResultLine Result="_result" />
+                        </div>
+                    </AdminCard>
+                    <MudTabs Elevation="0" Class="adm-tabs" TabPanelsClass="pt-4" @bind-ActivePanelIndex="_tab">
+                        <MudTabPanel Text="Members" Icon="@Icons.Material.Filled.Groups">
+                            <AdminCard Title="Members" Icon="@Icons.Material.Filled.Groups" Flush>
+                                @if (_members is null) { <MudProgressLinear Indeterminate Color="Color.Primary" /> }
+                                <MudSimpleTable Dense Hover Class="adm-table" Elevation="0">
+                                    <thead><tr><th>Name</th><th>Level</th><th>Rank</th><th>Last online</th><th></th><th></th></tr></thead>
+                                    <tbody>
+                                    @foreach (var m in _members ?? [])
+                                    {
+                                        <tr>
+                                            <td><MudLink OnClick="() => Open(m.Id)">@m.Name</MudLink>@if (m.Id == c.OwnerId) { <MudChip T="string" Size="Size.Small" Color="Color.Secondary" Class="ml-2">Leader</MudChip> }</td>
+                                            <td>@m.Level</td>
+                                            <td>@m.Rank</td>
+                                            <td>@if (OnlineMember(m) is not null) { <MudChip T="string" Size="Size.Small" Color="Color.Success">Online</MudChip> } else { @Pages.Characters.Ago(m.LastOnlineAt) }</td>
+                                            <td><MudButton Size="Size.Small" Variant="@(_loadoutFor == m.Id ? Variant.Filled : Variant.Text)" Color="Color.Primary"
+                                                           StartIcon="@Icons.Material.Filled.Backpack" OnClick="() => ToggleLoadout(m.Id)">Loadout</MudButton></td>
+                                            <td>@if (m.Id != c.OwnerId) { <MudButton Size="Size.Small" OnClick="() => MakeLeaderAsync(c, m)">Make leader</MudButton> }</td>
+                                        </tr>
+                                    }
+                                    </tbody>
+                                </MudSimpleTable>
+                            </AdminCard>
+                            @if (_loadoutFor is { } loadoutId && _members?.FirstOrDefault(x => x.Id == loadoutId) is { } member)
+                            {
+                                <AdminCard Title="@($"{member.Name}'s loadout")" Icon="@Icons.Material.Filled.Backpack" Class="mt-4"
+                                           Subtitle="@(OnlineMember(member) is not null ? "Online: live from the game" : "Offline: as last saved")">
+                                    <Actions><MudButton Size="Size.Small" OnClick="() => Open(member.Id)">Open character</MudButton></Actions>
+                                    <ChildContent><InventoryPanel CharacterId="member.Id" Player="OnlineMember(member)" /></ChildContent>
+                                </AdminCard>
+                            }
+                        </MudTabPanel>
+                        <MudTabPanel Text="Contents" Icon="@Icons.Material.Filled.Inventory2">
+                            @if (_tab == 1) { <ContainersPanel OwnerId="c.Id" OwnerLabel="@c.Name" /> }
+                        </MudTabPanel>
+                    </MudTabs>
+                </div>
+            }
+            else
+            {
+                <AdminCard><AdminEmpty Icon="@Icons.Material.Outlined.Shield" Title="Pick a clan" /></AdminCard>
+            }
+        </div>
+    </NeedServer>
+</div>
+
+@code {
+    private IReadOnlyList<Clan>? _clans;
+    private IReadOnlyList<CharacterSummary>? _members;
+    private Clan? _selected;
+    private bool _loading;
+    private string? _error;
+    private string _filter = "", _name = "";
+    private ActionResult? _result;
+    private int _tab;
+
+    private IEnumerable<Clan> Filtered => (_clans ?? []).Where(c => _filter.Length == 0 || c.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)
+                                                                       || c.OwnerName.Contains(_filter, StringComparison.OrdinalIgnoreCase) || c.Id.ToString() == _filter);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        var id = System.Web.HttpUtility.ParseQueryString(new Uri(Navigation.Uri).Query)["id"];
+        if (long.TryParse(id, out var clanId) && _clans?.FirstOrDefault(c => c.Id == clanId) is { } clan)
+            await SelectAsync(clan);
+    }
+
+    private async Task LoadAsync()
+    {
+        if (State.Admin is null)
+            return;
+        _loading = true;
+        _error = null;
+        try
+        {
+            _clans = await State.Admin.ClansAsync();
+            if (_selected is not null)
+                _selected = _clans.FirstOrDefault(c => c.Id == _selected.Id);
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        _loading = false;
+    }
+
+    private async Task SelectAsync(Clan clan)
+    {
+        _selected = clan;
+        _name = clan.Name;
+        _result = null;
+        _members = null;
+        StateHasChanged();
+        _loadoutFor = null;
+        try { _members = await State.Admin!.ClanMembersAsync(clan.Id); }
+        catch (Exception ex) { _result = ActionResult.Failed(ex.Message); _members = []; }
+    }
+
+    private void Open(long id) => Navigation.NavigateTo($"/characters/{id}");
+    private long? _loadoutFor;
+    private void ToggleLoadout(long id) => _loadoutFor = _loadoutFor == id ? null : id;
+    private OnlinePlayer? OnlineMember(CharacterSummary member) => State.Players.FirstOrDefault(p => p.CharacterId == member.Id);
+
+    private async Task<bool> Confirm(string title, string text, string yes) =>
+        await Dialogs.ShowMessageBoxAsync(title, text, yes, cancelText: "Cancel") == true;
+
+    private async Task RenameAsync()
+    {
+        if (_selected is not { } c || !await Confirm("Rename clan", $"Rename {c.Name} to {_name}?", "Rename"))
+            return;
+        _result = await State.RunAsync($"Rename clan {c.Id}", admin => admin.RenameClanAsync(c.Id, _name));
+        await LoadAsync();
+    }
+
+    private async Task MakeLeaderAsync(Clan c, CharacterSummary member)
+    {
+        if (!await Confirm("Change leader", $"Make {member.Name} the leader of {c.Name}?", "Make leader"))
+            return;
+        _result = await State.RunAsync($"Clan {c.Id} leader → {member.Name}", admin => admin.SetClanOwnerAsync(c.Id, member.Id));
+        await LoadAsync();
+    }
+
+    private async Task DisbandAsync(Clan c)
+    {
+        if (!await Confirm("Disband clan", $"Disband {c.Name}? All {c.Members} members become clanless. Its buildings keep the clan as owner, so remove them first if they should go.", "Disband"))
+            return;
+        _result = await State.RunAsync($"Disband clan {c.Id} ({c.Name})", admin => admin.DisbandClanAsync(c.Id));
+        if (_result.Ok)
+        {
+            _selected = null;
+            await LoadAsync();
+        }
+    }
+
+    private async Task DestroyAsync(Clan c)
+    {
+        if (!await Confirm("Remove buildings", $"Destroy every building the clan {c.Name} owns ({c.Pieces:N0} pieces)? Contents go with them.", "Destroy"))
+            return;
+        _result = await State.RunAsync($"Destroy buildings of clan {c.Id} ({c.Name})", admin => admin.DestroyBuildingsAsync(c.Id));
+    }
+}

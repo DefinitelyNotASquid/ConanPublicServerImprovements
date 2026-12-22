@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>ConanRconAdmin.Core</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Data\items.json" LogicalName="items.json" />
+    <EmbeddedResource Include="Data\perks.json" LogicalName="perks.json" />
+    <EmbeddedResource Include="Data\thralls.json" LogicalName="thralls.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ConanRconAdmin.Tests" />
+  </ItemGroup>
+
+</Project>

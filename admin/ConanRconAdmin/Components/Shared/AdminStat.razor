@@ -1,0 +1,30 @@
+@if (Href is not null)
+{
+    <a class="@CssClass" href="@Href">@Body</a>
+}
+else
+{
+    <div class="@CssClass">@Body</div>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter, EditorRequired] public string Value { get; set; } = "";
+    [Parameter] public string? Icon { get; set; }
+    [Parameter] public string? Hint { get; set; }
+    [Parameter] public string? Href { get; set; }
+    /// <summary>Highlights the tile when it needs action.</summary>
+    [Parameter] public bool Attention { get; set; }
+
+    private string CssClass => Attention ? "adm-stat attention" : "adm-stat";
+
+    private RenderFragment Body => __builder =>
+    {
+        <span class="adm-stat-label">
+            @if (Icon is not null) { <MudIcon Icon="@Icon" /> }
+            @Label
+        </span>
+        <span class="adm-stat-value">@Value</span>
+        @if (Hint is not null) { <span class="adm-stat-hint">@Hint</span> }
+    };
+}

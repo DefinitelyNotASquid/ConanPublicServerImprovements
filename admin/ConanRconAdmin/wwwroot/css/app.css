@@ -1,0 +1,229 @@
+/* Conan RCON Admin colours, "Aether": a night-blue sky with spectral teal, amethyst and moonlit silver, glass panels
+   and soft glows (the same ethereal build as the Drunkard's Blade site, in its own colours). Dark only. MudBlazor's
+   palette is in Components/Layout/Theme.cs. */
+:root {
+    --cra-sans: "Segoe UI Variable Text", "Segoe UI", Inter, Arial, sans-serif;
+    --cra-display: "Sitka Banner", "Sitka Heading", Constantia, Georgia, serif;
+    --cra-mono: "Cascadia Mono", "Cascadia Code", Consolas, "JetBrains Mono", monospace;
+
+    --cra-bg: #070a10; --cra-appbar: rgba(8, 12, 19, .72); --cra-drawer: rgba(8, 12, 19, .62);
+    --cra-card: linear-gradient(180deg, rgba(22, 32, 46, .72), rgba(9, 13, 20, .8));
+    --cra-raised: rgba(22, 31, 44, .66); --cra-console: rgba(5, 8, 13, .82); --cra-solid: #101722;
+    --cra-text: #e8eef5; --cra-text-soft: #ccd7e3; --cra-muted: #96a8bb; --cra-faint: #66788c;
+    --cra-edge: rgba(126, 214, 205, .16); --cra-edge-soft: rgba(160, 190, 220, .09); --cra-edge-strong: rgba(126, 214, 205, .34);
+    --cra-hover: rgba(126, 214, 205, .06); --cra-hover-card: rgba(26, 38, 54, .8);
+    --cra-accent: #4fd8c4; --cra-accent-strong: #8ff0e1; --cra-accent-tint: rgba(79, 216, 196, .12);
+    --cra-accent-line: rgba(79, 216, 196, .3);
+    --cra-violet: #a493ff; --cra-violet-tint: rgba(164, 147, 255, .13); --cra-silver: #cfdbe8;
+    --cra-amber: #e9b45a; --cra-amber-edge: rgba(233, 180, 90, .55);
+    --cra-ok-glow: rgba(72, 214, 150, .25); --cra-bad-glow: rgba(240, 98, 98, .25);
+    --cra-glow: 0 0 22px rgba(79, 216, 196, .22);
+    --cra-card-shadow: 0 0 0 1px rgba(79, 216, 196, .05), 0 1px 0 rgba(255, 255, 255, .05) inset, 0 24px 60px rgba(0, 0, 0, .5);
+    --cra-sky:
+        radial-gradient(1000px 640px at 10% -10%, rgba(79, 216, 196, .26), transparent 62%),
+        radial-gradient(900px 600px at 94% -4%, rgba(164, 147, 255, .25), transparent 60%),
+        radial-gradient(700px 520px at 70% 48%, rgba(79, 150, 216, .08), transparent 65%),
+        radial-gradient(1000px 700px at 30% 115%, rgba(120, 100, 240, .14), transparent 62%),
+        linear-gradient(180deg, #0b1220 0%, #080b13 55%, #05070b 100%);
+    --cra-grid-a: rgba(126, 214, 205, .07); --cra-grid-b: rgba(207, 219, 232, .045);
+}
+body { margin: 0; background: var(--cra-bg); color: var(--cra-text); font-family: var(--cra-sans); }
+/* The sky: soft auroras behind everything, and a faint grid that fades out top and bottom. */
+body::before {
+    content: ""; position: fixed; inset: 0; z-index: -2; pointer-events: none;
+    background: var(--cra-sky); background-size: 140% 140%; animation: cra-drift 60s ease-in-out infinite alternate;
+}
+body::after {
+    content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .9;
+    background-image: linear-gradient(var(--cra-grid-a) 1px, transparent 1px), linear-gradient(90deg, var(--cra-grid-b) 1px, transparent 1px);
+    background-size: 52px 52px;
+    -webkit-mask-image: linear-gradient(180deg, transparent, #000 12%, #000 70%, transparent);
+    mask-image: linear-gradient(180deg, transparent, #000 12%, #000 70%, transparent);
+}
+@keyframes cra-drift { from { background-position: 0% 0%; } to { background-position: 100% 30%; } }
+@media (prefers-reduced-motion: reduce) { body::before { animation: none; } }
+.mud-layout, .mud-main-content { background: transparent !important; }
+.boot { display: grid; place-items: center; height: 100vh; color: var(--cra-muted); font-size: 1.1rem; }
+
+#blazor-error-ui { display: none; position: fixed; bottom: 0; left: 0; right: 0; z-index: 10000; padding: 10px 16px; background: #7a1f1a; color: #fff; }
+#blazor-error-ui .reload { color: #ffe; } #blazor-error-ui .dismiss { float: right; cursor: pointer; }
+
+/* Brand: a ">_" console mark and the name. */
+.app-brand {
+    display: flex; align-items: center; gap: 10px; font-family: var(--cra-display); font-weight: 600; font-size: 1.22rem;
+    letter-spacing: .02em; color: var(--cra-text); white-space: nowrap; text-shadow: 0 0 18px rgba(79, 216, 196, .25);
+}
+.app-brand-mark {
+    display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px;
+    background: linear-gradient(135deg, #3fd0bc, #2a8f9a 48%, #7b68e8); color: #fff;
+    font-family: var(--cra-mono); font-size: .8rem; font-weight: 700; letter-spacing: -.04em; text-shadow: none;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .14) inset, 0 0 18px rgba(79, 216, 196, .35), 0 0 30px rgba(164, 147, 255, .2);
+}
+.app-brand small {
+    padding: 1px 7px; border: 1px solid var(--cra-edge-strong); border-radius: 999px;
+    font-family: var(--cra-mono); font-size: .68rem; font-weight: 600; color: var(--cra-muted); letter-spacing: 0;
+}
+.app-server-select { min-width: 220px; max-width: 320px; }
+
+/* Map */
+.app-map { height: calc(100vh - 230px); min-height: 420px; border: 1px solid var(--cra-edge-strong); border-radius: 14px; background: var(--cra-console); box-shadow: var(--cra-card-shadow), var(--cra-glow); overflow: hidden; }
+.app-map.popout { height: calc(100vh - 120px); }
+.leaflet-container { background: var(--cra-console); font: inherit; }
+.app-map-label { background: rgba(8, 12, 19, .82); color: #e8eef5; border: 1px solid rgba(126, 214, 205, .35); backdrop-filter: blur(6px); border-radius: 6px; padding: 1px 6px; font-size: 12px; font-weight: 600; box-shadow: none; }
+.app-map-label::before { display: none; }
+
+/* Console */
+.app-console {
+    height: calc(100vh - 290px); min-height: 300px; overflow-y: auto; padding: 12px 16px;
+    border: 1px solid var(--cra-edge-soft); border-radius: 10px; background: var(--cra-console);
+    font-family: var(--cra-mono); font-size: .84rem; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.app-console .cmd { color: var(--cra-accent-strong); text-shadow: 0 0 10px rgba(79, 216, 196, .35); }
+.app-console .cmd::before { content: "> "; color: var(--cra-faint); }
+.app-console .err { color: var(--mud-palette-error); }
+.app-console .line { margin-bottom: 8px; }
+
+.app-ok { color: var(--mud-palette-success); }
+.app-bad { color: var(--mud-palette-error); }
+.app-result { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--cra-edge); background: var(--cra-raised); white-space: pre-wrap; overflow-wrap: anywhere; font-size: .86rem; }
+.app-result.ok { border-color: rgba(63, 178, 127, .55); }
+.app-result.bad { border-color: rgba(229, 83, 75, .55); }
+.app-pre { white-space: pre-wrap; font-family: var(--cra-mono); font-size: .82rem; margin: 0; }
+.app-scroll { max-height: 60vh; overflow: auto; }
+.app-clickable { cursor: pointer; }
+.app-server-tabs { max-width: 60vw; overflow-x: auto; }
+.app-server-tabs .mud-toggle-item { white-space: nowrap; text-transform: none; font-weight: 600; }
+
+/* Thin scrollbars in the app's colours. */
+* { scrollbar-width: thin; scrollbar-color: var(--cra-edge-strong) transparent; }
+
+/* Items: the game's icon beside the name (wwwroot/items, made by tools/make-item-icons.py). */
+.app-item { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.app-item-icon {
+    flex: none; width: 36px; height: 36px; padding: 2px; border: 1px solid var(--cra-edge); border-radius: 8px;
+    background: radial-gradient(circle at 50% 30%, rgba(126, 214, 205, .14), var(--cra-console) 72%); object-fit: contain;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .03) inset;
+}
+.app-item.small { gap: 6px; }
+.app-item.small .app-item-icon { width: 24px; height: 24px; padding: 1px; border-radius: 6px; }
+
+/* Container contents: totals table numbers, and each container as a slot grid like the game's. */
+.adm-num { text-align: right; font-variant-numeric: tabular-nums; }
+.app-containers { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; padding: 4px 16px 16px; }
+.app-container { border: 1px solid var(--cra-edge); border-radius: 12px; background: var(--cra-raised); overflow: hidden; backdrop-filter: blur(8px); transition: border-color .2s, box-shadow .2s; }
+.app-container:hover { border-color: var(--cra-edge-strong); box-shadow: var(--cra-glow); }
+.app-container header { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--cra-edge); }
+.app-container header .app-item-icon { width: 40px; height: 40px; }
+.app-container-title { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.app-container-title strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Item tiles (the site's InventoryTile): icon, armor top right, quantity bottom right, slot number top left ---------- */
+.app-tile {
+    position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; min-width: 0; border-radius: 6px;
+    border: 1px solid rgba(126, 214, 205, .3); overflow: hidden;
+    background: radial-gradient(circle at 50% 30%, rgba(126, 214, 205, .13), rgba(164, 147, 255, .05) 55%, rgba(0, 0, 0, .3));
+    transition: border-color .15s, box-shadow .15s, transform .15s;
+}
+.app-tile img { width: 84%; height: 84%; object-fit: contain; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .5)); }
+.app-tile.empty { border-color: var(--cra-edge-soft); background: rgba(0, 0, 0, .18); }
+.app-tile:not(.empty):hover { border-color: var(--cra-accent); box-shadow: 0 0 14px rgba(79, 216, 196, .3); }
+.app-tile.clickable { cursor: pointer; }
+.app-tile.selected { border-color: var(--cra-accent-strong); box-shadow: 0 0 0 1px var(--cra-accent) inset, 0 0 18px rgba(79, 216, 196, .45); }
+.app-tile-armor, .app-tile-count, .app-tile-number {
+    position: absolute; z-index: 1; font-size: .72rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 2px #000, 0 0 3px #000; color: var(--cra-text);
+}
+.app-tile-armor { top: .14rem; right: .28rem; color: var(--cra-accent-strong); }
+.app-tile-count { bottom: .14rem; right: .28rem; }
+.app-tile-number { top: .12rem; left: .25rem; font-size: .66rem; color: var(--cra-muted); }
+.app-tile-wear { position: absolute; left: 0; bottom: 0; height: 2px; background: linear-gradient(90deg, var(--cra-accent), var(--cra-violet)); opacity: .85; }
+
+/* ---------- Character inventory (the site's profile layout) ---------- */
+.app-loadout-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.app-inventory-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(330px, .9fr); gap: 16px; align-items: start; }
+.app-equipment-column { display: grid; gap: 16px; }
+.app-inventory-panel {
+    position: relative; min-width: 0; padding: 16px; border: 1px solid var(--cra-edge); border-radius: 14px;
+    background: radial-gradient(ellipse at top, rgba(79, 216, 196, .07), transparent 65%), var(--cra-card);
+    box-shadow: var(--cra-card-shadow); backdrop-filter: blur(14px);
+}
+.app-panel-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding-bottom: 9px; margin-bottom: 16px; border-bottom: 1px solid var(--cra-accent-line); }
+.app-panel-heading h2 { margin: 0; font-family: var(--cra-display); font-size: 1.25rem; font-weight: 600; letter-spacing: .015em; }
+.app-panel-heading span, .app-note, .app-empty-message { color: var(--cra-muted); font-size: .8rem; }
+.app-note { margin: 12px 0 0; }
+.app-inventory-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.app-equipment-grid { display: grid; gap: 7px; }
+.app-equipment-row { display: grid; grid-template-columns: 5rem 3.5rem minmax(0, 1fr); gap: 11px; align-items: center; }
+.app-equipment-row .app-tile { width: 3.5rem; height: 3.5rem; }
+.app-slot-name { color: var(--cra-accent); font-size: .85rem; }
+.app-equipment-item { min-width: 0; overflow-wrap: anywhere; font-size: .85rem; display: flex; flex-direction: column; }
+.app-equipment-item small { color: var(--cra-muted); font-size: .74rem; }
+.app-subheading { margin: 14px 0 8px; color: var(--cra-muted); font-size: .7rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.app-weapon-row { display: grid; grid-template-columns: repeat(auto-fill, 3.5rem); gap: 6px; }
+.app-armor-total { display: flex; align-items: center; gap: 6px; margin-top: 16px; padding-top: 13px; border-top: 1px solid var(--cra-accent-line); }
+.app-armor-total strong { margin-left: auto; font-family: var(--cra-display); font-size: 1.15rem; }
+.app-armor-total .mud-icon-root { color: var(--cra-accent); }
+.app-hotbar-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; }
+.app-picked { margin-top: 14px; padding: 12px; border: 1px solid var(--cra-edge); border-radius: 10px; background: var(--cra-raised); }
+@media (max-width: 1100px) { .app-inventory-layout { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .app-inventory-grid, .app-hotbar-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* ---------- Clan inventory (the site's ClanInventoryGrid): 16 a row, 256 a page ---------- */
+.app-clan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; padding: 0 18px 18px; }
+@media (min-width: 1500px) { .app-clan-grid { grid-template-columns: repeat(16, minmax(0, 1fr)); } }
+.app-clan-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 0 18px 18px; }
+.app-container-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 5px; padding: 10px 12px 12px; }
+
+
+/* ---------- Character sheet (the site's ProfileLoadout) ---------- */
+.app-attribute-list { display: grid; gap: 10px; }
+.app-attribute-row {
+    display: grid; grid-template-columns: minmax(170px, 1fr) minmax(200px, 2fr); gap: 16px; align-items: center; padding: 11px 12px;
+    border-radius: 10px; background: linear-gradient(90deg, rgba(79, 216, 196, .07), rgba(164, 147, 255, .04));
+}
+.app-attribute-title { display: flex; align-items: center; gap: 10px; }
+.app-attribute-title .mud-icon-root { color: var(--cra-accent); filter: drop-shadow(0 0 6px rgba(79, 216, 196, .45)); }
+.app-attribute-title span { margin-left: auto; font-family: var(--cra-display); font-size: 1.3rem; font-weight: 600; }
+.app-milestones { display: flex; gap: 5px; }
+.app-milestone { flex: 1; padding: 5px 0; border-top: 3px solid var(--cra-edge-strong); color: var(--cra-faint); text-align: center; font-variant-numeric: tabular-nums; }
+.app-milestone.earned { border-color: var(--cra-accent); color: var(--cra-accent-strong); font-weight: 700; box-shadow: 0 -6px 12px -8px rgba(79, 216, 196, .8); }
+.app-milestone.corrupted { border-color: var(--cra-violet); color: #c9bfff; box-shadow: 0 -6px 12px -8px rgba(164, 147, 255, .8); }
+.app-loadout-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.app-stat-rows > div { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 7px 0; border-bottom: 1px solid var(--cra-edge-soft); }
+.app-stat-rows span { display: inline-flex; align-items: center; gap: 6px; color: var(--cra-muted); }
+.app-stat-rows span .mud-icon-root { color: var(--cra-accent); }
+.app-stat-rows strong { text-align: right; font-variant-numeric: tabular-nums; }
+.app-stat-rows + .app-stat-rows { margin-top: 10px; }
+.app-armor-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 11px; }
+.app-armor-piece { padding: 13px; border: 1px solid var(--cra-edge); border-radius: 10px; background: var(--cra-raised); }
+.app-armor-heading { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 5px; }
+.app-armor-heading > span { color: var(--cra-muted); font-size: .8rem; white-space: nowrap; }
+.app-armor-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.app-armor-identity img { width: 38px; height: 38px; object-fit: contain; }
+.app-corruption-summary { margin-top: 16px; padding: 13px; border-left: 3px solid var(--cra-violet); border-radius: 0 8px 8px 0; background: var(--cra-violet-tint); }
+@media (max-width: 1000px) { .app-loadout-grid { grid-template-columns: 1fr; } .app-attribute-row { grid-template-columns: 1fr; gap: 5px; } }
+.app-perks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.app-perk {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 4px; border: 1px solid rgba(79, 216, 196, .28);
+    border-radius: 999px; background: rgba(79, 216, 196, .08); font-size: .82rem;
+}
+.app-perk img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
+.app-perk small { color: var(--cra-faint); font-variant-numeric: tabular-nums; }
+.app-perk.corrupted { border-color: rgba(164, 147, 255, .4); background: var(--cra-violet-tint); color: #d6ceff; }
+
+/* ---------- Clan followers ---------- */
+.app-item-cell { display: inline-flex; align-items: center; gap: 8px; }
+.app-item-cell img { width: 28px; height: 28px; object-fit: contain; }
+.app-category { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: .75rem; border: 1px solid var(--cra-edge-strong); }
+.app-category.thrall { color: var(--cra-accent-strong); border-color: rgba(79, 216, 196, .4); }
+.app-category.pet { color: #f0c674; border-color: rgba(240, 198, 116, .4); }
+.app-category.mount { color: #c9bfff; border-color: rgba(164, 147, 255, .45); }
+.app-follower-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.app-follower-total { display: flex; flex-direction: column; padding: 10px 14px; border: 1px solid var(--cra-edge); border-radius: 10px; background: var(--cra-raised); }
+.app-follower-total strong { font-family: var(--cra-display); font-size: 1.6rem; }
+.app-follower-total span { color: var(--cra-muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; }
+.app-follower-total.thrall strong { color: var(--cra-accent-strong); }
+.app-follower-total.pet strong { color: #f0c674; }
+.app-follower-total.mount strong { color: #c9bfff; }
+.app-follower-row td { background: rgba(255, 255, 255, .02); }
+.app-follower-actions { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }

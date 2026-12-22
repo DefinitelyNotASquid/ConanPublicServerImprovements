@@ -1,0 +1,220 @@
+/* Conan RCON Admin's building blocks in its "Aether" look: glass panels over a night sky, thin luminous edges, soft
+   teal and amethyst glows, serif display headings. Page header, cards with a head and body, stat tiles, entity lists,
+   empty states. Colours are the --cra-* variables in app.css; MudBlazor's are in Theme.cs. */
+
+.adm-layout { min-height: 100vh; }
+
+/* ---------- App bar & navigation ---------- */
+.adm-appbar.mud-appbar {
+    border-bottom: 1px solid var(--cra-edge);
+    background: var(--cra-appbar) !important;
+    backdrop-filter: blur(16px) saturate(140%);
+    box-shadow: 0 10px 34px rgba(0, 0, 0, .28);
+}
+/* A thin aurora line along the bottom of the bar. */
+.adm-appbar.mud-appbar::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--cra-accent) 25%, var(--cra-violet) 75%, transparent); opacity: .55;
+}
+.adm-appbar-status {
+    display: flex; align-items: center; gap: 8px; padding: 4px 10px; border: 1px solid var(--cra-edge);
+    border-radius: 999px; background: var(--cra-raised); font-size: .8rem; color: var(--cra-muted); white-space: nowrap;
+    backdrop-filter: blur(8px);
+}
+.adm-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mud-palette-success); box-shadow: 0 0 0 3px var(--cra-ok-glow); }
+.adm-dot.off { background: var(--mud-palette-error); box-shadow: 0 0 0 3px var(--cra-bad-glow); }
+
+@media (max-width: 640px) {
+    .adm-appbar-status, .app-brand small { display: none; }
+}
+
+.adm-drawer.mud-drawer { border-right: 1px solid var(--cra-edge); background: var(--cra-drawer) !important; backdrop-filter: blur(18px) saturate(140%); }
+.adm-nav { padding: 12px 10px 24px; }
+.adm-nav-heading {
+    display: block; padding: 18px 12px 6px; font-size: .68rem; font-weight: 700;
+    letter-spacing: .12em; text-transform: uppercase; color: var(--cra-faint);
+}
+.adm-nav .mud-nav-link { border-radius: 8px; margin: 2px 0; padding: 7px 12px; font-weight: 500; font-size: .9rem; color: var(--cra-text-soft); }
+.adm-nav .mud-nav-link:hover:not(.mud-nav-link-disabled) { background: var(--cra-hover) !important; }
+.adm-nav .mud-nav-link.active:not(.mud-nav-link-disabled) {
+    background: linear-gradient(90deg, var(--cra-accent-tint), var(--cra-violet-tint) 70%, transparent) !important;
+    color: var(--cra-accent-strong) !important; font-weight: 600;
+    box-shadow: inset 2px 0 0 var(--cra-accent), 0 0 18px rgba(79, 216, 196, .08);
+}
+.adm-nav .mud-nav-link.active:not(.mud-nav-link-disabled) .mud-nav-link-icon { color: var(--cra-accent) !important; filter: drop-shadow(0 0 6px rgba(79, 216, 196, .55)); }
+.adm-nav .mud-nav-link-text { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.adm-nav-count {
+    min-width: 20px; padding: 0 6px; border-radius: 10px; background: linear-gradient(135deg, var(--cra-accent), var(--cra-violet));
+    color: #04110f; font-size: .7rem; font-weight: 700; line-height: 18px; text-align: center; box-shadow: 0 0 10px rgba(79, 216, 196, .4);
+}
+
+.adm-main { padding: 28px clamp(16px, 3vw, 40px) 64px; }
+.adm-container { max-width: 1480px; margin: 0 auto; }
+
+/* ---------- Page ---------- */
+.adm-page { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.adm-page-header {
+    position: relative; display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    padding-bottom: 18px;
+}
+.adm-page-header::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px;
+    background: linear-gradient(90deg, var(--cra-accent-line), var(--cra-edge-soft) 60%, transparent);
+}
+.adm-page-header h1 {
+    position: relative; width: fit-content; margin: 0; padding-left: 16px; font-family: var(--cra-display); font-size: clamp(1.6rem, 2.4vw, 2.1rem);
+    font-weight: 600; letter-spacing: .02em; line-height: 1.15;
+    background: linear-gradient(100deg, var(--cra-silver) 10%, var(--cra-accent-strong) 55%, var(--cra-violet) 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 0 16px rgba(79, 216, 196, .18));
+}
+.adm-page-header h1::before {
+    content: ""; position: absolute; left: 0; top: .16em; bottom: .16em; width: 3px; border-radius: 2px;
+    background: linear-gradient(180deg, var(--cra-accent), var(--cra-violet)); box-shadow: 0 0 12px rgba(79, 216, 196, .6);
+}
+.adm-page-header p { margin: 6px 0 0; color: var(--cra-muted); font-size: .9rem; max-width: 72ch; }
+
+/* ---------- Cards ---------- */
+.adm-card.mud-paper {
+    position: relative; min-width: 0; border: 1px solid var(--cra-edge); border-radius: 14px;
+    background: var(--cra-card); box-shadow: var(--cra-card-shadow); backdrop-filter: blur(14px) saturate(130%);
+}
+/* Light catching the top edge of the glass. */
+.adm-card.mud-paper::before {
+    content: ""; position: absolute; left: 14px; right: 14px; top: -1px; height: 1px; pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgba(143, 240, 225, .55), rgba(164, 147, 255, .45), transparent); opacity: .7;
+}
+.adm-card-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 14px 18px; border-bottom: 1px solid var(--cra-edge-soft);
+}
+.adm-card-head-text { min-width: 0; }
+.adm-card-title { display: flex; align-items: center; gap: 10px; margin: 0; font-family: var(--cra-display); font-size: 1.12rem; font-weight: 600; letter-spacing: .015em; color: var(--cra-text); }
+.adm-card-title .mud-icon-root {
+    padding: 5px; border-radius: 9px; color: var(--cra-accent); font-size: 1.05rem; box-sizing: content-box;
+    background: radial-gradient(circle at 30% 25%, rgba(79, 216, 196, .26), var(--cra-violet-tint));
+    box-shadow: 0 0 0 1px var(--cra-accent-line) inset, 0 0 14px rgba(79, 216, 196, .18);
+}
+.adm-card-sub { margin: 3px 0 0; color: var(--cra-muted); font-size: .82rem; }
+.adm-card-body { padding: 16px 18px; }
+.adm-card-body.flush { padding: 0; }
+.adm-card-foot { padding: 10px 18px; border-top: 1px solid var(--cra-edge-soft); color: var(--cra-muted); font-size: .8rem; }
+
+/* Tables inside cards sit flush with the card edges. */
+.adm-card .mud-table, .adm-card .mud-simple-table { background: transparent; }
+.adm-card .mud-table-cell, .adm-card .mud-simple-table td, .adm-card .mud-simple-table th { padding-left: 18px; }
+.adm-card .mud-table-row:hover { background: var(--cra-hover); }
+.adm-table .adm-mono { white-space: nowrap; }
+.adm-table th { color: var(--cra-muted) !important; font-size: .7rem; font-weight: 700 !important; letter-spacing: .1em; text-transform: uppercase; background: transparent !important; }
+.adm-card .mud-simple-table td, .adm-card .mud-simple-table th { border-bottom-color: var(--cra-edge-soft) !important; }
+
+/* ---------- Tabs ---------- */
+.adm-tabs .mud-tabs-tabbar { border: 1px solid var(--cra-edge); border-radius: 14px; background: var(--cra-raised) !important; backdrop-filter: blur(12px); }
+.adm-tabs .mud-tab { min-height: 46px; text-transform: none; font-weight: 600; letter-spacing: 0; color: var(--cra-muted); }
+.adm-tabs .mud-tab.mud-tab-active { color: var(--cra-accent-strong); text-shadow: 0 0 12px rgba(79, 216, 196, .45); }
+.adm-tabs .mud-tab .mud-icon-root { font-size: 1.15rem; }
+.adm-tabs .mud-tab-slider { background: linear-gradient(90deg, var(--cra-accent), var(--cra-violet)) !important; height: 2px !important; border-radius: 2px; box-shadow: 0 0 12px rgba(79, 216, 196, .7); }
+
+/* ---------- Layout helpers ---------- */
+.adm-grid { display: grid; gap: 20px; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.adm-span-12 { grid-column: span 12; } .adm-span-8 { grid-column: span 8; } .adm-span-7 { grid-column: span 7; }
+.adm-span-6 { grid-column: span 6; } .adm-span-5 { grid-column: span 5; } .adm-span-4 { grid-column: span 4; }
+@media (max-width: 1100px) { .adm-span-8, .adm-span-7, .adm-span-6, .adm-span-5, .adm-span-4 { grid-column: span 12; } }
+
+.adm-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.adm-row > .mud-input-control, .adm-row > .adm-grow { flex: 1 1 180px; min-width: 0; }
+.adm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.adm-actions.end { justify-content: flex-end; }
+.adm-stack { display: flex; flex-direction: column; gap: 14px; }
+.adm-split { display: grid; grid-template-columns: minmax(260px, 320px) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 1000px) { .adm-split { grid-template-columns: 1fr; } }
+.adm-sticky, .adm-card.mud-paper.adm-sticky { position: sticky; top: 84px; }
+@media (max-width: 1000px) { .adm-sticky, .adm-card.mud-paper.adm-sticky { position: relative; top: 0; } }
+
+.adm-muted { color: var(--cra-muted); }
+.adm-small { font-size: .8rem; }
+.adm-mono { font-family: var(--cra-mono); font-size: .82rem; overflow-wrap: anywhere; }
+.adm-label { display: block; margin-bottom: 4px; color: var(--cra-muted); font-size: .7rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
+.adm-divider { height: 1px; margin: 4px 0; background: var(--cra-edge-soft); }
+
+/* ---------- Stat tiles ---------- */
+.adm-stats { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.adm-stat {
+    position: relative; display: flex; flex-direction: column; gap: 4px; padding: 14px 16px 14px 18px; min-width: 0;
+    overflow: hidden; border: 1px solid var(--cra-edge); border-radius: 14px; background: var(--cra-card);
+    box-shadow: var(--cra-card-shadow); backdrop-filter: blur(14px);
+    color: inherit; text-decoration: none; transition: border-color .2s, transform .2s, box-shadow .2s;
+}
+.adm-stat::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: linear-gradient(180deg, var(--cra-accent), var(--cra-violet)); box-shadow: 0 0 12px rgba(79, 216, 196, .6); }
+.adm-stat::after { content: ""; position: absolute; right: -40px; top: -40px; width: 120px; height: 120px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, rgba(79, 216, 196, .12), transparent 70%); }
+a.adm-stat:hover { border-color: var(--cra-edge-strong); box-shadow: var(--cra-card-shadow), var(--cra-glow); transform: translateY(-2px); }
+.adm-stat-label { display: flex; align-items: center; gap: 6px; color: var(--cra-muted); font-size: .74rem; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
+.adm-stat-label .mud-icon-root { font-size: 1rem; color: var(--cra-accent); }
+.adm-stat-value { font-family: var(--cra-display); font-size: 2rem; font-weight: 600; line-height: 1.1; color: var(--cra-text); font-variant-numeric: lining-nums tabular-nums; text-shadow: 0 0 18px rgba(79, 216, 196, .2); }
+.adm-stat-hint { color: var(--cra-muted); font-size: .78rem; }
+.adm-stat.attention { border-color: var(--cra-amber-edge); }
+.adm-stat.attention::before { background: var(--cra-amber); box-shadow: 0 0 12px rgba(233, 180, 90, .6); }
+.adm-stat.attention .adm-stat-value { color: var(--mud-palette-warning); }
+
+/* ---------- Entity lists (players, records) ---------- */
+.adm-list { display: flex; flex-direction: column; }
+.adm-list-item {
+    display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 18px; border: 0;
+    border-bottom: 1px solid var(--cra-edge-soft); background: transparent; color: inherit;
+    text-align: left; font: inherit; cursor: pointer; text-decoration: none;
+}
+.adm-list-item:last-child { border-bottom: 0; }
+.adm-list-item:hover { background: var(--cra-hover); }
+.adm-list-item.active { background: linear-gradient(90deg, var(--cra-accent-tint), transparent); box-shadow: inset 2px 0 0 var(--cra-accent); }
+.adm-list-item.static { cursor: default; }
+.adm-list-item.static:hover { background: transparent; }
+.adm-list-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.adm-list-title { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.adm-list-meta { overflow: hidden; color: var(--cra-muted); font-size: .78rem; text-overflow: ellipsis; white-space: nowrap; }
+.adm-list-side { flex: none; color: var(--cra-muted); font-size: .78rem; text-align: right; }
+.adm-avatar {
+    display: grid; flex: none; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+    background: radial-gradient(circle at 30% 25%, rgba(79, 216, 196, .3), var(--cra-violet-tint) 80%);
+    box-shadow: 0 0 0 1px var(--cra-accent-line) inset; color: var(--cra-accent-strong);
+    font-family: var(--cra-display); font-weight: 600; font-size: 1rem;
+}
+.adm-avatar.online { box-shadow: 0 0 0 2px var(--mud-palette-success), 0 0 14px var(--cra-ok-glow); }
+.adm-list-group { padding: 12px 18px 6px; color: var(--cra-faint); font-size: .68rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+
+/* ---------- Empty states ---------- */
+.adm-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 36px 20px; color: var(--cra-muted); text-align: center; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.adm-empty .mud-icon-root { font-size: 2.4rem; color: var(--cra-accent); opacity: .6; filter: drop-shadow(0 0 12px rgba(79, 216, 196, .5)); }
+.adm-empty strong { color: var(--cra-text); font-family: var(--cra-display); font-size: 1.15rem; font-weight: 600; text-transform: none; letter-spacing: .015em; }
+
+/* ---------- Player header ---------- */
+.adm-profile { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.adm-profile .adm-avatar { width: 58px; height: 58px; font-size: 1.55rem; box-shadow: 0 0 0 1px var(--cra-accent-line) inset, 0 0 24px rgba(79, 216, 196, .22); }
+.adm-profile-name { margin: 0; font-family: var(--cra-display); font-size: 1.75rem; font-weight: 600; letter-spacing: .015em; overflow-wrap: anywhere; text-shadow: 0 0 18px rgba(79, 216, 196, .22); }
+.adm-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+
+/* ---------- Tiles of actions (inspect) ---------- */
+.adm-tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.adm-tile.mud-button-root { justify-content: flex-start; padding: 12px 14px; border-color: var(--cra-edge); border-radius: 10px; }
+.adm-tile.mud-button-root:hover { border-color: var(--cra-accent); background: var(--cra-accent-tint); box-shadow: var(--cra-glow); }
+.adm-tile .mud-button-label { justify-content: flex-start; }
+
+/* Players page: account name, platform ID and Discord under the name. */
+.adm-player-ids { display: flex; flex-wrap: wrap; gap: 12px 32px; align-items: flex-start; }
+.adm-player-ids > div { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.adm-player-id { display: inline-flex; align-items: center; gap: 2px; }
+
+/* ---------- MudBlazor controls in the Aether look ---------- */
+.mud-button-root.mud-button-outlined { border-color: var(--cra-edge-strong); backdrop-filter: blur(6px); transition: border-color .2s, box-shadow .2s, background-color .2s; }
+.mud-button-root.mud-button-outlined:hover { border-color: var(--cra-accent); box-shadow: var(--cra-glow); }
+.mud-button-root.mud-button-filled-primary { background: linear-gradient(135deg, #3fd0bc, #2b9fa0 55%, #6f63d8); box-shadow: 0 0 0 1px rgba(255, 255, 255, .12) inset, 0 6px 22px rgba(79, 216, 196, .25); }
+.mud-button-root.mud-button-filled-primary:hover { box-shadow: 0 0 0 1px rgba(255, 255, 255, .18) inset, 0 0 26px rgba(79, 216, 196, .45); }
+.mud-input.mud-input-outlined .mud-input-outlined-border { border-color: var(--cra-edge-strong); transition: border-color .2s, box-shadow .2s; }
+.mud-input.mud-input-outlined:hover .mud-input-outlined-border { border-color: var(--cra-accent-line); }
+.mud-input.mud-input-outlined.mud-input-adorned-start, .mud-input.mud-input-outlined { background: rgba(5, 8, 13, .25); border-radius: 8px; }
+.mud-input.mud-input-outlined:focus-within .mud-input-outlined-border { box-shadow: 0 0 0 3px var(--cra-accent-tint), var(--cra-glow); }
+.mud-toggle-group { backdrop-filter: blur(6px); }
+.mud-toggle-item.mud-toggle-item-selected { box-shadow: 0 0 14px rgba(79, 216, 196, .3); }
+.mud-chip { backdrop-filter: blur(6px); }
+.mud-popover.mud-paper, .mud-dialog, .mud-snackbar { background: var(--cra-solid) !important; border: 1px solid var(--cra-edge); box-shadow: var(--cra-card-shadow), var(--cra-glow) !important; }
+.mud-alert { backdrop-filter: blur(8px); }
+.mud-progress-linear .mud-progress-linear-bar { background: linear-gradient(90deg, var(--cra-accent), var(--cra-violet)) !important; box-shadow: 0 0 12px rgba(79, 216, 196, .6); }

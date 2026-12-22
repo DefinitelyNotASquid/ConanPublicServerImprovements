@@ -1,0 +1,138 @@
+﻿@inherits LayoutComponentBase
+@implements IDisposable
+@inject AppState State
+@inject NavigationManager Navigation
+@inject IDialogService Dialogs
+
+<MudThemeProvider Theme="_theme" IsDarkMode="true" />
+<MudPopoverProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+
+@if (_popout)
+{
+    <main class="adm-main" style="padding: 12px">@Body</main>
+}
+else
+{
+<MudLayout Class="adm-layout">
+    <MudAppBar Elevation="0" Class="adm-appbar" Dense>
+        <MudIconButton Icon="@Icons.Material.Filled.Menu" Color="Color.Inherit" Edge="Edge.Start" OnClick="() => _drawer = !_drawer" aria-label="Show or hide the menu" />
+        <span class="app-brand"><span class="app-brand-mark" aria-hidden="true">&gt;_</span>Conan RCON Admin <small>v@(UpdateChecker.CurrentVersion)</small></span>
+        <MudSpacer />
+        @if (State.Store.Servers.Count is > 0 and <= 6)
+        {
+            @* One tab per saved server; picking one connects to it. *@
+            <MudToggleGroup T="Guid?" Value="State.Server?.Id" ValueChanged="SelectServer" Size="Size.Small" Outlined Delimiters Class="app-server-tabs mr-3">
+                @foreach (var server in State.Store.Servers)
+                {
+                    <MudToggleItem T="Guid?" Value="server.Id" Text="@server.Name" />
+                }
+            </MudToggleGroup>
+        }
+        else if (State.Store.Servers.Count > 6)
+        {
+            <MudSelect T="Guid?" Value="State.Server?.Id" ValueChanged="SelectServer" Dense Variant="Variant.Outlined" Margin="Margin.Dense"
+                       Class="app-server-select mr-3" Placeholder="Choose a server" AnchorOrigin="Origin.BottomCenter">
+                @foreach (var server in State.Store.Servers)
+                {
+                    <MudSelectItem T="Guid?" Value="server.Id">@server.Name</MudSelectItem>
+                }
+            </MudSelect>
+        }
+        <span class="adm-appbar-status" title="@(State.Error ?? "")">
+            <span class="@(State.Connected ? "adm-dot" : "adm-dot off")"></span>@StatusText
+        </span>
+        @if (_update is not null)
+        {
+            <MudButton Href="@_update.Url" Target="_blank" Color="Color.Warning" Variant="Variant.Text" Class="ml-2" StartIcon="@Icons.Material.Filled.SystemUpdateAlt">v@(_update.Version) is out</MudButton>
+        }
+    </MudAppBar>
+    <MudDrawer @bind-Open="_drawer" Elevation="0" Variant="DrawerVariant.Responsive" ClipMode="DrawerClipMode.Always" Class="adm-drawer">
+        <MudNavMenu Class="adm-nav" aria-label="Pages">
+            <MudNavLink Href="/" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.SpaceDashboard">Overview</MudNavLink>
+            <span class="adm-nav-heading">Live server</span>
+            <MudNavLink Href="/players" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.People">
+                <span>Players</span>
+                @if (State.Players.Count > 0) { <span class="adm-nav-count" style="background: var(--mud-palette-success)">@State.Players.Count</span> }
+            </MudNavLink>
+            <MudNavLink Href="/map" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Map">Map</MudNavLink>
+            <MudNavLink Href="/broadcast" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Campaign">Broadcast</MudNavLink>
+            <MudNavLink Href="/console" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Terminal">RCON console</MudNavLink>
+            <span class="adm-nav-heading">Database</span>
+            <MudNavLink Href="/characters" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.PersonSearch">Player finder</MudNavLink>
+            <MudNavLink Href="/buildings" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.HomeWork">Buildings</MudNavLink>
+            <MudNavLink Href="/clans" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Shield">Clans</MudNavLink>
+            <MudNavLink Href="/raids" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.LocalFireDepartment">Raid log</MudNavLink>
+            <MudNavLink Href="/bans" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Gavel">Bans &amp; whitelist</MudNavLink>
+            <span class="adm-nav-heading">App</span>
+            <MudNavLink Href="/servers" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Dns">Servers</MudNavLink>
+            <MudNavLink Href="/activity" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.History">Activity</MudNavLink>
+            <MudNavLink Href="/settings" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Settings">Settings</MudNavLink>
+        </MudNavMenu>
+    </MudDrawer>
+    <MudMainContent>
+        <main class="adm-main">
+            <div class="adm-container">@Body</div>
+        </main>
+    </MudMainContent>
+</MudLayout>
+}
+
+@code {
+    private readonly MudTheme _theme = Theme.Create();
+    private bool _drawer = true, _popout;
+    private UpdateInfo? _update;
+
+    private string StatusText => State.Server is null ? "No server"
+        : State.Connecting ? "Connecting…"
+        : !State.Connected ? "Unreachable"
+        : State.PacedUntil is { } until && until > DateTimeOffset.Now ? $"Pacing RCON for the server's karma limit · {(int)Math.Ceiling((until - DateTimeOffset.Now).TotalSeconds)} s"
+        : (State.Admin?.Dll is { CommandsOff: false } ? "DLL · " : State.Admin?.Dll is not null ? "DLL off · " : "") + (State.Players.Count == 1 ? "1 player online" : $"{State.Players.Count} players online");
+
+    protected override void OnInitialized()
+    {
+        _popout = Navigation.Uri.Contains("popout=1", StringComparison.Ordinal);
+        State.Changed += OnChanged;
+        if (_popout)
+            return;
+        if (State.Server is null && State.Store.Servers.Count > 0)
+        {
+            var last = State.Store.Servers.FirstOrDefault(s => s.Id == State.Store.Settings.LastServer) ?? State.Store.Servers[0];
+            _ = State.SelectAsync(last);
+        }
+        else if (State.Store.Servers.Count == 0)
+            Navigation.NavigateTo("/servers");
+        if (State.Store.Settings.CheckForUpdates)
+            _ = CheckUpdateAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+        if (!_popout && State.Store.Settings.LastSeenVersion != UpdateChecker.CurrentVersion)
+        {
+            var notes = Changelog.Entries.FirstOrDefault(entry => entry.Version == UpdateChecker.CurrentVersion).Notes;
+            State.Store.Settings.LastSeenVersion = UpdateChecker.CurrentVersion;
+            State.Store.SaveSettings();
+            if (notes is { Length: > 0 })
+                await Dialogs.ShowMessageBoxAsync($"What's new in {UpdateChecker.CurrentVersion}",
+                    (MarkupString)("<ul>" + string.Concat(notes.Select(note => $"<li>{System.Net.WebUtility.HtmlEncode(note)}</li>")) + "</ul>"), "OK");
+        }
+    }
+
+    private async Task CheckUpdateAsync()
+    {
+        try { _update = await UpdateChecker.CheckAsync(); }
+        catch (Exception) { _update = null; }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task SelectServer(Guid? id) =>
+        await State.SelectAsync(State.Store.Servers.FirstOrDefault(server => server.Id == id));
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => State.Changed -= OnChanged;
+}

@@ -1,0 +1,31 @@
+@* Shows its content only once a server is chosen and connected. *@
+@implements IDisposable
+@inject AppState State
+
+@if (State.Server is null)
+{
+    <AdminEmpty Icon="@Icons.Material.Outlined.Dns" Title="No server chosen" Text="Add a server, or pick one at the top.">
+        <MudButton Href="/servers" Variant="Variant.Filled" Color="Color.Primary" Class="mt-2">Servers</MudButton>
+    </AdminEmpty>
+}
+else if (!State.Connected && !State.Connecting)
+{
+    <AdminEmpty Icon="@Icons.Material.Outlined.CloudOff" Title="@($"Can't reach {State.Server.Name}")" Text="@State.Error">
+        <MudButton OnClick="State.ConnectAsync" Variant="Variant.Filled" Color="Color.Primary" Class="mt-2">Try again</MudButton>
+    </AdminEmpty>
+}
+else if (State.Connecting && State.Admin?.Dll is null && State.PlayersAt is null)
+{
+    <MudProgressLinear Indeterminate Color="Color.Primary" />
+}
+else
+{
+    @ChildContent
+}
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    protected override void OnInitialized() => State.Changed += Changed;
+    private void Changed() => _ = InvokeAsync(StateHasChanged);
+    public void Dispose() => State.Changed -= Changed;
+}

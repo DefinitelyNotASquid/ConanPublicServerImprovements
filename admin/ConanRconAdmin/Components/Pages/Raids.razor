@@ -1,0 +1,87 @@
+@page "/raids"
+@inject AppState State
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+
+<div class="adm-page">
+    <AdminPageHeader Title="Raid log" Description="The game's own event log: what was destroyed, by whom, and whose it was. Raids only hides damage within a clan and to unowned things." />
+    <NeedServer>
+        <AdminCard Flush>
+            <div class="adm-card-body adm-row" style="align-items: center">
+                <MudTextField @bind-Value="_filter" Placeholder="Player, clan or object" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
+                              OnKeyUp="@(e => e.Key == "Enter" ? ReloadAsync() : Task.CompletedTask)" Immediate Variant="Variant.Outlined" Margin="Margin.Dense" Clearable Style="max-width: 360px" />
+                <MudSwitch T="bool" @bind-Value="_raidsOnly" Label="Raids only" Color="Color.Warning" />
+                <MudButton Variant="Variant.Outlined" OnClick="ReloadAsync" Disabled="_loading">Search</MudButton>
+            </div>
+            @if (_loading) { <MudProgressLinear Indeterminate Color="Color.Primary" /> }
+            @if (_error is not null) { <div class="adm-card-body"><MudAlert Severity="Severity.Error" Dense>@_error</MudAlert></div> }
+            <MudSimpleTable Dense Hover Class="adm-table" Elevation="0">
+                <thead><tr><th>When</th><th>Object</th><th>By</th><th>Owner</th><th>Where</th></tr></thead>
+                <tbody>
+                @foreach (var e in _events)
+                {
+                    <tr>
+                        <td class="adm-nowrap adm-small">@(e.At?.ToLocalTime().ToString("d MMM HH:mm") ?? e.WorldTime.ToString())</td>
+                        <td class="adm-small">@Short(e.Object)</td>
+                        <td>@e.Causer@(e.CauserClan.Length > 0 ? $" [{e.CauserClan}]" : "")</td>
+                        <td>@e.Owner@(e.OwnerClan.Length > 0 ? $" [{e.OwnerClan}]" : "")</td>
+                        <td class="adm-mono app-clickable" title="Copy the teleport command" @onclick="() => Copy(e)">@e.X.ToString("0") @e.Y.ToString("0")</td>
+                    </tr>
+                }
+                </tbody>
+            </MudSimpleTable>
+            @if (_events.Count == 0 && !_loading) { <AdminEmpty Title="No events" Text="Nothing matches, or the server hasn't logged any yet." /> }
+            <div class="adm-card-foot adm-actions">
+                <span>@_events.Count events</span>
+                <MudSpacer />
+                @if (_more) { <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="MoreAsync" Disabled="_loading">Load more</MudButton> }
+            </div>
+        </AdminCard>
+    </NeedServer>
+</div>
+
+@code {
+    private const int Page = 100;
+    private readonly List<RaidEvent> _events = [];
+    private string _filter = "";
+    private bool _raidsOnly = true, _loading, _more;
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => ReloadAsync();
+
+    private async Task ReloadAsync()
+    {
+        _events.Clear();
+        await MoreAsync();
+    }
+
+    private async Task MoreAsync()
+    {
+        if (State.Admin is null)
+            return;
+        _loading = true;
+        _error = null;
+        try
+        {
+            var page = await State.Admin.RaidLogAsync(_filter, _raidsOnly, _events.Count, Page);
+            _events.AddRange(page);
+            _more = page.Count == Page;
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        _loading = false;
+    }
+
+    /// <summary>Object names are often blueprint paths; the last part reads best.</summary>
+    private static string Short(string name)
+    {
+        var cut = name.LastIndexOfAny(['/', '.']);
+        return cut >= 0 && cut < name.Length - 1 ? name[(cut + 1)..] : name;
+    }
+
+    private async Task Copy(RaidEvent e)
+    {
+        var command = new WorldPoint(e.X, e.Y, e.Z + 100).TeleportCommand;
+        await JS.InvokeVoidAsync("craApp.copy", command);
+        Snackbar.Add($"Copied {command}", Severity.Normal);
+    }
+}

@@ -1,0 +1,89 @@
+@page "/bans"
+@inject AppState State
+@inject IDialogService Dialogs
+
+<div class="adm-page">
+    <AdminPageHeader Title="Bans &amp; whitelist" Description="Conan bans and whitelists by platform ID (Steam ID or Funcom ID). Bans only take for players who are connected; the server doesn't say whether an unban or whitelist change worked." />
+    <NeedServer>
+        <div class="adm-grid">
+            <AdminCard Class="adm-span-7" Title="@($"Banned ({_bans?.Count ?? 0})")" Icon="@Icons.Material.Filled.Gavel" Flush>
+                <Actions><MudIconButton Icon="@Icons.Material.Filled.Refresh" OnClick="LoadAsync" Size="Size.Small" /></Actions>
+                <ChildContent>
+                    @if (_loading) { <MudProgressLinear Indeterminate Color="Color.Primary" /> }
+                    @if (_error is not null) { <div class="adm-card-body"><MudAlert Severity="Severity.Error" Dense>@_error</MudAlert></div> }
+                    @if (_bans is { Count: 0 }) { <AdminEmpty Title="Nobody is banned" /> }
+                    <MudSimpleTable Dense Hover Class="adm-table" Elevation="0">
+                        <tbody>
+                        @foreach (var ban in _bans ?? [])
+                        {
+                            <tr>
+                                <td class="adm-mono">@ban.PlatformId</td>
+                                <td>@(ban.CharacterName ?? "")</td>
+                                <td style="text-align: right"><MudButton Size="Size.Small" OnClick="() => UnbanAsync(ban)">Unban</MudButton></td>
+                            </tr>
+                        }
+                        </tbody>
+                    </MudSimpleTable>
+                </ChildContent>
+            </AdminCard>
+            <AdminCard Class="adm-span-5" Title="By platform ID" Icon="@Icons.Material.Filled.Badge">
+                <div class="adm-stack">
+                    <MudTextField @bind-Value="_id" Label="Platform ID" Variant="Variant.Outlined" Margin="Margin.Dense" HelperText="From the Players page or the Player finder." />
+                    <MudTextField @bind-Value="_reason" Label="Ban reason" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    <div class="adm-actions">
+                        <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="BanAsync">Ban</MudButton>
+                        <MudButton Variant="Variant.Outlined" OnClick="() => UnbanAsync(null)">Unban</MudButton>
+                        <MudButton Variant="Variant.Outlined" OnClick="() => WhitelistAsync(true)">Whitelist</MudButton>
+                        <MudButton Variant="Variant.Outlined" OnClick="() => WhitelistAsync(false)">Remove from whitelist</MudButton>
+                    </div>
+                    <ResultLine Result="_result" />
+                </div>
+            </AdminCard>
+        </div>
+    </NeedServer>
+</div>
+
+@code {
+    private IReadOnlyList<BanEntry>? _bans;
+    private bool _loading;
+    private string? _error;
+    private string _id = "", _reason = "";
+    private ActionResult? _result;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        if (State.Admin is null)
+            return;
+        _loading = true;
+        _error = null;
+        try { _bans = await State.Admin.BansAsync(); }
+        catch (Exception ex) { _error = ex.Message; }
+        _loading = false;
+    }
+
+    private async Task BanAsync()
+    {
+        var id = _id.Trim();
+        if (await Dialogs.ShowMessageBoxAsync("Ban", $"Ban {id}?", "Ban", cancelText: "Cancel") != true)
+            return;
+        _result = await State.RunAsync($"Ban {id}", admin => admin.BanAsync(id, _reason, id));
+        await LoadAsync();
+    }
+
+    private async Task UnbanAsync(BanEntry? ban)
+    {
+        var id = ban?.PlatformId ?? _id.Trim();
+        if (await Dialogs.ShowMessageBoxAsync("Unban", $"Unban {ban?.CharacterName ?? id}?", "Unban", cancelText: "Cancel") != true)
+            return;
+        _result = await State.RunAsync($"Unban {id}", admin => admin.UnbanAsync(id));
+        await LoadAsync();
+    }
+
+    private async Task WhitelistAsync(bool add)
+    {
+        var id = _id.Trim();
+        _result = await State.RunAsync(add ? $"Whitelist {id}" : $"Unwhitelist {id}", admin => admin.WhitelistAsync(id, add));
+    }
+}

@@ -1,0 +1,58 @@
+@* One inventory slot, laid out like the Drunkard's Blade site's InventoryTile: the item's icon, its armor top right,
+   the quantity bottom right, an optional slot number top left, and the details on hover. *@
+<MudTooltip Text="@Details" Delay="250" Disabled="@(TemplateId is null)">
+    <div class="@($"app-tile{(Selected ? " selected" : "")}{(OnClick.HasDelegate ? " clickable" : "")}{(TemplateId is null ? " empty" : "")}")"
+         role="listitem" aria-label="@(TemplateId is { } id ? ItemCatalog.Name(id) : "Empty")" @onclick="Click">
+        @if (Number is { } number) { <span class="app-tile-number">@number</span> }
+        @if (TemplateId is { } template)
+        {
+            <img src="@ItemCatalog.IconUrl(template)" alt="" loading="lazy" />
+            @if (Armor is { } armor && armor > 0) { <span class="app-tile-armor">@armor.ToString("#,0")</span> }
+            @if (Count is { } count && (count > 1 || AlwaysCount))
+            {
+                <span class="app-tile-count">@(Compact ? CompactQuantity(count) : count.ToString("#,0"))</span>
+            }
+            @if (Durability is { } d && MaxDurability is { } max && max > 0)
+            {
+                <span class="app-tile-wear" style="@($"width: {Math.Clamp(100.0 * d / max, 0, 100):0}%")"></span>
+            }
+        }
+    </div>
+</MudTooltip>
+
+@code {
+    [Parameter] public long? TemplateId { get; set; }
+    [Parameter] public long? Count { get; set; }
+    [Parameter] public double? Armor { get; set; }
+    [Parameter] public int? Durability { get; set; }
+    [Parameter] public int? MaxDurability { get; set; }
+    [Parameter] public long? Appearance { get; set; }
+    /// <summary>Shown top left, as the game numbers hotbar slots.</summary>
+    [Parameter] public int? Number { get; set; }
+    /// <summary>1.2k / 3.4m, for clan totals.</summary>
+    [Parameter] public bool Compact { get; set; }
+    [Parameter] public bool AlwaysCount { get; set; }
+    [Parameter] public bool Selected { get; set; }
+    [Parameter] public string? Extra { get; set; }
+    [Parameter] public EventCallback OnClick { get; set; }
+
+    private Task Click() => OnClick.HasDelegate ? OnClick.InvokeAsync() : Task.CompletedTask;
+
+    /// <summary>Truncated, so a compact label never overstates what someone holds (the site's InventoryQuantity).</summary>
+    public static string CompactQuantity(long quantity)
+    {
+        var divisor = quantity >= 1_000_000 ? 1_000_000m : quantity >= 1_000 ? 1_000m : 1m;
+        return (decimal.Truncate(quantity / divisor * 10) / 10).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)
+               + (divisor == 1_000_000m ? "m" : divisor == 1_000m ? "k" : "");
+    }
+
+    private string Details => TemplateId is not { } id ? "" : string.Join(" · ", new[]
+    {
+        ItemCatalog.Name(id), $"Item #{id}",
+        Count is { } count ? $"Quantity {count:#,0}" : null,
+        Armor is { } armor && armor > 0 ? $"Armor {armor:#,0.##}" : null,
+        Durability is { } d ? $"Durability {d:#,0} / {MaxDurability?.ToString("#,0") ?? "?"}" : null,
+        Appearance is { } look && look > 0 ? $"Looks like {ItemCatalog.Name(look)}" : null,
+        Extra
+    }.Where(x => x is not null));
+}

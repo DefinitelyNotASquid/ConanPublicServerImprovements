@@ -1,0 +1,33 @@
+@page "/activity"
+@implements IDisposable
+@inject AppState State
+
+<div class="adm-page">
+    <AdminPageHeader Title="Activity" Description="What you did through this app since it was opened, and what the server said back. Kept in memory only." />
+    <AdminCard Flush>
+        @if (State.Log.Count == 0) { <AdminEmpty Icon="@Icons.Material.Outlined.History" Title="Nothing yet" /> }
+        <div class="adm-list">
+            @foreach (var entry in Enumerable.Reverse(State.Log))
+            {
+                <div class="adm-list-item static" style="align-items: flex-start">
+                    <MudIcon Icon="@(entry.Ok ? Icons.Material.Filled.CheckCircle : Icons.Material.Filled.Error)" Class="@(entry.Ok ? "app-ok" : "app-bad")" Size="Size.Small" Style="margin-top: 3px" />
+                    <span class="adm-list-main">
+                        <span class="adm-list-title" style="white-space: normal">@entry.Title</span>
+                        <span style="white-space: pre-wrap">@entry.Message</span>
+                        @if (!string.IsNullOrWhiteSpace(entry.Raw) && entry.Raw.Trim() != entry.Message)
+                        {
+                            <pre class="app-pre adm-muted">@entry.Raw.Trim()</pre>
+                        }
+                    </span>
+                    <span class="adm-list-side">@entry.At.ToString("HH:mm:ss")</span>
+                </div>
+            }
+        </div>
+    </AdminCard>
+</div>
+
+@code {
+    protected override void OnInitialized() => State.Changed += OnChanged;
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+    public void Dispose() => State.Changed -= OnChanged;
+}

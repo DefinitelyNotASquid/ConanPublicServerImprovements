@@ -1,0 +1,190 @@
+@* A character's sheet, laid out like the Drunkard's Blade profile loadout: attributes with their 5/10/15/20
+   milestones and perks, vitals and protection, damage output and worn armor. Online, the DLL reads it from the running
+   game (cpsi character, cpsi inventory all), gear, buffs and corruption included; offline it is what the game last
+   saved, without the combat numbers. *@
+@inject AppState State
+
+<div class="app-loadout-bar">
+    <span class="adm-muted adm-small">@(_sheet is null ? "" : _sheet.Live ? $"Live from the server · read at {_readAt:HH:mm:ss}" : "Offline: as the game last saved it (no combat numbers)")</span>
+    <MudIconButton Icon="@Icons.Material.Filled.Refresh" OnClick="LoadAsync" Size="Size.Small" Disabled="_loading" title="Read again" />
+</div>
+@if (_loading) { <MudProgressLinear Indeterminate Color="Color.Primary" Class="mb-3" /> }
+@if (_error is not null) { <MudAlert Severity="Severity.Error" Dense Class="mb-3">@_error</MudAlert> }
+@if (_sheet is { } sheet)
+{
+    <section class="app-inventory-panel mb-4">
+        <div class="app-panel-heading"><h2>Attributes</h2><span>Milestones follow the in-game progression at 5, 10, 15 and 20 points</span></div>
+        <div class="app-attribute-list">
+            @foreach (var (name, stat, corruptedStat) in CharacterSheet.Attributes)
+            {
+                var points = sheet.Int(stat);
+                var corrupted = corruptedStat is null ? 0 : sheet.Int(corruptedStat);
+                var perks = PerkCatalog.Held(name, points, corrupted, sheet.ChosenPerks ?? []).ToList();
+                <div class="app-attribute-row">
+                    <div class="app-attribute-title">
+                        <MudIcon Icon="@Icon(name)" Size="Size.Small" /><strong>@name</strong>
+                        <span>@points@(corrupted > 0 ? $" ({corrupted} corrupted)" : "")</span>
+                    </div>
+                    <div class="app-milestones" aria-label="@name: @points of 20 points">
+                        @foreach (var threshold in Milestones)
+                        {
+                            <span class="@($"app-milestone{(points >= threshold ? " earned" : "")}{(corrupted >= threshold ? " corrupted" : "")}")">@threshold</span>
+                        }
+                    </div>
+                    @if (perks.Count > 0)
+                    {
+                        <div class="app-perks">
+                            @foreach (var perk in perks)
+                            {
+                                <MudTooltip Text="@perk.Description">
+                                    <span class="@($"app-perk{(perk.Corrupted ? " corrupted" : "")}")">
+                                        @if (perk.IconUrl is { } icon) { <img src="@icon" alt="" /> }
+                                        @perk.Name <small>@perk.Threshold</small>
+                                    </span>
+                                </MudTooltip>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+        @if (sheet.ChosenPerks is null) { <MudAlert Severity="Severity.Warning" Dense Class="mt-3">The saved perk choices couldn't be read, so 10 and 20 perks aren't shown.</MudAlert> }
+    </section>
+    <div class="app-loadout-grid">
+        <section class="app-inventory-panel">
+            <div class="app-panel-heading"><h2>Vitals &amp; protection</h2><span>Level @sheet.Int("Level")</span></div>
+            <div class="app-stat-rows">
+                @if (Pair(sheet, "HealthCurrent", "HealthMax") is { } health) { <div><span>Health</span><strong>@health</strong></div> }
+                @if (Pair(sheet, "StaminaCurrent", "StaminaMax") is { } stamina) { <div><span>Stamina</span><strong>@stamina</strong></div> }
+                @if (sheet.Live || sheet.Has("Armor")) { <div><span>Armor</span><strong>@Number(sheet.CombatValue("armor") ?? sheet.Float("Armor"))</strong></div> }
+                @if (sheet.Live || sheet.Has("NaturalArmor")) { <div><span>Natural armor</span><strong>@Number(sheet.Float("NaturalArmor"))</strong></div> }
+                @if (_loadout is { Live: true } worn)
+                {
+                    <div><span>Worn armor</span><strong>@Number(WornArmor(worn))</strong></div>
+                }
+                @if (sheet.Live || sheet.Has("CurrentEncumbrance")) { <div><span>Encumbrance</span><strong>@Number(sheet.Float("CurrentEncumbrance"))</strong></div> }
+                @if (sheet.Live || sheet.Has("HeatInsulation")) { <div><span><MudIcon Icon="@Icons.Material.Filled.WbSunny" Size="Size.Small" /> Heat insulation</span><strong>@Number(sheet.Float("HeatInsulation"))</strong></div> }
+                @if (sheet.Live || sheet.Has("ColdInsulation")) { <div><span><MudIcon Icon="@Icons.Material.Filled.AcUnit" Size="Size.Small" /> Cold insulation</span><strong>@Number(sheet.Float("ColdInsulation"))</strong></div> }
+                @if (sheet.Has("MinimumHealthCap")) { <div><span>Minimum health cap</span><strong>@sheet.Int("MinimumHealthCap").ToString("N0")</strong></div> }
+            </div>
+            <div class="app-stat-rows">
+                <div><span>Corrupted strength / vitality / authority</span><strong>@sheet.Int("AttributeScourge") / @sheet.Int("AttributeAbberation") / @sheet.Int("AttributeSummoning")</strong></div>
+            </div>
+            @if (sheet.CorruptionPercent > 0)
+            {
+                <div class="app-corruption-summary">
+                    <strong>Permanent corruption: at least @sheet.CorruptionPercent.ToString("0.#")%</strong>
+                    <p class="app-note">From corrupted attribute points at 2.5% a point, capped at 50%. The health and stamina above are the game's live values, so they already include it.</p>
+                </div>
+            }
+        </section>
+        @if (sheet.Live)
+        {
+        <section class="app-inventory-panel">
+            <div class="app-panel-heading"><h2>Damage output</h2><span>The game's own multipliers</span></div>
+            <div class="app-stat-rows">
+                <div><span>Melee damage</span><strong>@Multiplier(sheet.CombatValue("bonusDamageMelee"))</strong></div>
+                <div><span>Ranged damage</span><strong>@Multiplier(sheet.CombatValue("bonusDamageRanged"))</strong></div>
+                <div><span>Melee damage modifier</span><strong>@Number(sheet.Float("DamageModifierMelee"))</strong></div>
+                <div><span>Ranged damage modifier</span><strong>@Number(sheet.Float("DamageModifierRanged"))</strong></div>
+                <div><span>Strength weapon bonus</span><strong>@Number(sheet.Float("BonusStrWeaponDmg"))</strong></div>
+                <div><span>Agility weapon bonus</span><strong>@Number(sheet.Float("BonusAgiWeaponDmg"))</strong></div>
+                <div><span>Armor penetration bonus</span><strong>@Number(sheet.Float("ArmorPenetrationBonus"))</strong></div>
+                <div><span>Concussive damage bonus</span><strong>@Number(sheet.Float("BonusConcussiveDamage"))</strong></div>
+                <div><span>Follower damage bonus</span><strong>@Number(sheet.Float("BonusFollowerDamage"))</strong></div>
+                <div><span>Stamina regeneration</span><strong>@Number(sheet.CombatValue("staminaRegen") ?? 0)</strong></div>
+                <div><span>Stagger resistance</span><strong>@sheet.Int("StaggerResistance").ToString("N0")</strong></div>
+            </div>
+        </section>
+        }
+    </div>
+    <section class="app-inventory-panel mt-4">
+        <div class="app-panel-heading"><h2>Worn armor</h2><span>@(_loadout is null ? "" : $"{WornPieces(_loadout).Count()} / 5 slots")</span></div>
+        @if (_loadout is null || !WornPieces(_loadout).Any())
+        {
+            <p class="app-empty-message">No armor worn.</p>
+        }
+        else
+        {
+            <div class="app-armor-list">
+                @foreach (var piece in WornPieces(_loadout))
+                {
+                    <article class="app-armor-piece">
+                        <div class="app-armor-heading">
+                            <div class="app-armor-identity"><img src="@ItemCatalog.IconUrl(piece.TemplateId)" alt="" loading="lazy" /><strong>@SlotName(piece.Slot): @piece.Name</strong></div>
+                            <span>Item #@piece.TemplateId</span>
+                        </div>
+                        <div class="app-stat-rows">
+                            @if (piece.Armor is { } armor) { <div><span>Armor</span><strong>@Number(armor)</strong></div> }
+                            @if (piece.MaxDurability is { } max) { <div><span>Durability</span><strong>@(piece.Durability?.ToString("N0") ?? "?") / @max.ToString("N0")</strong></div> }
+                            @if (piece.Appearance is { } look && look > 0)
+                            {
+                                <div><span>Looks like</span><strong>@ItemCatalog.Name(look)</strong></div>
+                            }
+                        </div>
+                    </article>
+                }
+            </div>
+        }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public long CharacterId { get; set; }
+    /// <summary>The player when online (a live sheet), else null for the saved one.</summary>
+    [Parameter] public OnlinePlayer? Player { get; set; }
+
+    private static readonly int[] Milestones = [5, 10, 15, 20];
+    private CharacterSheet? _sheet;
+    private LoadoutView? _loadout;
+    private bool _loading;
+    private string? _error;
+    private long _loadedFor;
+    private bool _wasOnline;
+    private DateTime _readAt;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedFor != CharacterId || _wasOnline != (Player is not null))
+        {
+            _loadedFor = CharacterId;
+            _wasOnline = Player is not null;
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        if (State.Admin is null)
+            return;
+        _loading = true;
+        _error = null;
+        try
+        {
+            _sheet = await State.Admin.CharacterSheetAsync(CharacterId, Player is not null);
+            _loadout = await State.Admin.LoadoutAsync(Player, CharacterId);
+            _readAt = DateTime.Now;
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        _loading = false;
+    }
+
+    private static IEnumerable<InventoryItem> WornPieces(LoadoutView view) => view.Equipment.Where(x => x.Slot is >= 3 and <= 7).OrderBy(x => x.Slot);
+    private static double WornArmor(LoadoutView view) => WornPieces(view).Sum(x => x.Armor ?? 0);
+    private static string Number(double value) => value.ToString("#,0.##");
+
+    /// <summary>"current / max" live; offline only what the game saved (it saves current health, not the maximum).</summary>
+    private static string? Pair(CharacterSheet sheet, string current, string max) =>
+        sheet.Has(current) && sheet.Has(max) ? $"{sheet.Int(current):N0} / {sheet.Int(max):N0}"
+        : sheet.Has(current) ? $"{sheet.Int(current):N0} (saved)"
+        : sheet.Has(max) ? $"{sheet.Int(max):N0} maximum" : null;
+    private static string Multiplier(double? value) => value is { } v ? $"×{v:0.###} ({(v - 1) * 100:+0.#;-0.#;0}%)" : "?";
+    private static string SlotName(int slot) => slot switch { 3 => "Head", 4 => "Chest", 5 => "Hands", 6 => "Legs", 7 => "Feet", _ => "Armor" };
+
+    private static string Icon(string attribute) => attribute switch
+    {
+        "Strength" => Icons.Material.Filled.FitnessCenter, "Agility" => Icons.Material.Filled.DirectionsRun,
+        "Vitality" => Icons.Material.Filled.Favorite, "Authority" => Icons.Material.Filled.Groups,
+        "Grit" => Icons.Material.Filled.Shield, _ => Icons.Material.Filled.Build
+    };
+}

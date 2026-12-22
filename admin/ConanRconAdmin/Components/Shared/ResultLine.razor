@@ -1,0 +1,12 @@
+@* The outcome of the last action on a card, in the admin's words. *@
+@if (Result is not null)
+{
+    <div class="@($"app-result {(Result.Ok ? "ok" : "bad")}")">
+        <MudIcon Icon="@(Result.Ok ? Icons.Material.Filled.CheckCircle : Icons.Material.Filled.Error)" Size="Size.Small"
+                 Class="@(Result.Ok ? "app-ok" : "app-bad")" Style="vertical-align: -4px; margin-right: 6px" />@Result.Message
+    </div>
+}
+
+@code {
+    [Parameter] public ActionResult? Result { get; set; }
+}

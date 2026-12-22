@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="ConanRconAdmin.Core/ConanRconAdmin.Core.csproj" />
+  <Project Path="ConanRconAdmin.Tests/ConanRconAdmin.Tests.csproj" />
+  <Project Path="ConanRconAdmin/ConanRconAdmin.csproj" />
+</Solution>

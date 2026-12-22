@@ -1,0 +1,92 @@
+@page "/buildings"
+@inject AppState State
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
+
+<div class="adm-page">
+    <AdminPageHeader Title="Buildings" Description="Who owns what. Pieces are placed building pieces; objects are structures and placeables (chests, benches, thralls' pedestals). Clans count their most recently active member.">
+        <Actions>
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="LoadAsync" Disabled="_loading">@(_owners is null ? "Load report" : "Refresh")</MudButton>
+        </Actions>
+    </AdminPageHeader>
+    <NeedServer>
+        @if (_loading) { <MudProgressLinear Indeterminate Color="Color.Primary" /> <span class="adm-muted adm-small">Counting buildings; a big server can take a minute.</span> }
+        @if (_error is not null) { <MudAlert Severity="Severity.Error" Dense>@_error</MudAlert> }
+        @if (_owners is { } owners)
+        {
+            <div class="adm-stats">
+                <AdminStat Label="Owners" Value="@owners.Count.ToString("N0")" Icon="@Icons.Material.Filled.People" />
+                <AdminStat Label="Pieces" Value="@owners.Sum(o => o.Pieces).ToString("N0")" Icon="@Icons.Material.Filled.ViewInAr" />
+                <AdminStat Label="Objects" Value="@owners.Sum(o => o.Objects).ToString("N0")" Icon="@Icons.Material.Filled.Inventory2" />
+                <AdminStat Label="@($"Abandoned ({_days}+ days)")" Value="@Abandoned.Count.ToString("N0")" Icon="@Icons.Material.Filled.HourglassBottom"
+                           Hint="@($"{Abandoned.Sum(o => o.Pieces):N0} pieces")" Attention="Abandoned.Count > 0" />
+            </div>
+            <MudTabs Elevation="0" Class="adm-tabs" TabPanelsClass="pt-4">
+                <MudTabPanel Text="All owners" Icon="@Icons.Material.Filled.HomeWork">
+                    <OwnerTable Owners="Filtered(owners)" OnDestroy="DestroyAsync" OnOpen="Open">
+                        <Toolbar>
+                            <MudTextField @bind-Value="_filter" Immediate Placeholder="Filter owners" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
+                                          Variant="Variant.Outlined" Margin="Margin.Dense" Clearable Style="max-width: 320px" />
+                        </Toolbar>
+                    </OwnerTable>
+                </MudTabPanel>
+                <MudTabPanel Text="Abandoned" Icon="@Icons.Material.Filled.HourglassBottom" BadgeData="@(Abandoned.Count > 0 ? Abandoned.Count : null)" BadgeColor="Color.Warning">
+                    <OwnerTable Owners="Abandoned" OnDestroy="DestroyAsync" OnOpen="Open">
+                        <Toolbar>
+                            <MudNumericField T="int" @bind-Value="_days" Label="Idle for at least (days)" Min="1" Max="365" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 200px" />
+                            <span class="adm-muted adm-small">Plus bases whose owner no longer exists.</span>
+                        </Toolbar>
+                    </OwnerTable>
+                </MudTabPanel>
+            </MudTabs>
+            <ResultLine Result="_result" />
+        }
+    </NeedServer>
+</div>
+
+@code {
+    private IReadOnlyList<BuildingOwner>? _owners;
+    private bool _loading;
+    private string? _error;
+    private string _filter = "";
+    private int _days = 30;
+    private ActionResult? _result;
+
+    private IReadOnlyList<BuildingOwner> Abandoned => _owners?
+        .Where(o => o.OwnerId > 0 && (o.Kind == "orphan" || o.IdleDays is null && o.Kind == "clan" || o.IdleDays >= _days))
+        .OrderByDescending(o => o.Pieces).ToList() ?? [];
+
+    private IReadOnlyList<BuildingOwner> Filtered(IReadOnlyList<BuildingOwner> owners) =>
+        owners.Where(o => _filter.Length == 0 || o.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase) || o.OwnerId.ToString() == _filter)
+            .OrderByDescending(o => o.Pieces).ToList();
+
+    private async Task LoadAsync()
+    {
+        if (State.Admin is null)
+            return;
+        _loading = true;
+        _error = null;
+        try { _owners = await State.Admin.BuildingOwnersAsync(); }
+        catch (Exception ex) { _error = ex.Message; }
+        _loading = false;
+    }
+
+    private void Open(BuildingOwner owner)
+    {
+        if (owner.Kind == "player")
+            Navigation.NavigateTo($"/characters/{owner.OwnerId}");
+        else if (owner.Kind == "clan")
+            Navigation.NavigateTo($"/clans?id={owner.OwnerId}");
+    }
+
+    private async Task DestroyAsync(BuildingOwner owner)
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Remove buildings",
+                $"Destroy all {owner.Objects:N0} objects ({owner.Pieces:N0} pieces) owned by {owner.Name}? Their contents go with them, and it can't be undone.",
+                "Destroy", cancelText: "Cancel") != true)
+            return;
+        _result = await State.RunAsync($"Destroy buildings of {owner.OwnerId} ({owner.Name})", admin => admin.DestroyBuildingsAsync(owner.OwnerId));
+        if (_result.Ok)
+            _owners = _owners?.Where(o => o.OwnerId != owner.OwnerId).ToList();
+    }
+}

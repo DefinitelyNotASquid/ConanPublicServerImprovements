@@ -1,0 +1,179 @@
+@* A character's inventory, laid out like the Drunkard's Blade profile: the backpack on the left, equipped armor and the
+   hotbar on the right. Live from the DLL in one command when they're online, else as last saved. *@
+@inject AppState State
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+
+<div class="app-loadout-bar">
+    <span class="adm-muted adm-small">@Source</span>
+    <MudIconButton Icon="@Icons.Material.Filled.Refresh" OnClick="LoadAsync" Size="Size.Small" Disabled="_loading" title="Read again" />
+</div>
+@if (_loading) { <MudProgressLinear Indeterminate Color="Color.Primary" Class="mb-3" /> }
+@if (_error is not null) { <MudAlert Severity="Severity.Error" Dense Class="mb-3">@_error</MudAlert> }
+@if (_view is { } view)
+{
+    <div class="app-inventory-layout">
+        <section class="app-inventory-panel">
+            <div class="app-panel-heading"><h2>Player inventory</h2><span>@view.Backpack.Count item stacks@(view.BackpackFree is { } free ? $" · {free} free" : "")</span></div>
+            <MudTextField T="string" @bind-Value="_search" Immediate Placeholder="Search items" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
+                          Variant="Variant.Outlined" Margin="Margin.Dense" Clearable Class="mb-3" />
+            @if (view.Backpack.Count == 0) { <p class="app-empty-message">@(view.Live ? "The backpack is empty." : "No saved backpack items.")</p> }
+            else
+            {
+                <div class="app-inventory-grid" role="list" aria-label="Player inventory">
+                    @foreach (var item in view.Backpack.Where(Matches))
+                    {
+                        <ItemTile TemplateId="item.TemplateId" Count="@(view.Live ? item.Count : null)" Armor="item.Armor" Durability="item.Durability"
+                                  MaxDurability="item.MaxDurability" Appearance="item.Appearance" Extra="@($"Slot {item.Slot}")"
+                                  Selected="@(_selected == item)" OnClick="() => Select(item)" />
+                    }
+                </div>
+                @if (!view.Backpack.Any(Matches)) { <p class="app-empty-message">No items match this search.</p> }
+            }
+            @if (_selected is { } picked)
+            {
+                <div class="app-picked">
+                    <span class="app-item"><img class="app-item-icon" src="@ItemCatalog.IconUrl(picked.TemplateId)" alt="" />
+                        <span><b>@picked.Name</b> <span class="adm-muted adm-mono app-clickable" title="Copy" @onclick="() => Copy(picked.TemplateId.ToString())">#@picked.TemplateId</span>
+                            <br /><span class="adm-muted adm-small">Slot @picked.Slot@(view.Live ? $" · x{picked.Count:N0}" : "")@(picked.Armor is { } armor && armor > 0 ? $" · armor {armor:#,0.##}" : "")@(picked.Durability is { } d ? $" · durability {d}/{picked.MaxDurability}" : "")@(picked.Appearance is { } a && a > 0 ? $" · looks like {ItemCatalog.Name(a)}" : "")</span></span>
+                    </span>
+                    @if (CanTransmog)
+                    {
+                        <div class="adm-row" style="margin-top: 10px">
+                            <MudAutocomplete T="ItemInfo" @bind-Value="_look" SearchFunc="SearchItems" ToStringFunc="@(i => i is null ? "" : $"{i.Name} ({i.Id})")"
+                                             Label="Transmog: look of item" Variant="Variant.Outlined" Margin="Margin.Dense" MaxItems="50">
+                                <ItemTemplate Context="option"><span class="app-item"><img class="app-item-icon" src="@option.IconUrl" alt="" loading="lazy" />@option.Name <span class="adm-muted adm-mono">@option.Id</span></span></ItemTemplate>
+                            </MudAutocomplete>
+                            <MudButton Variant="Variant.Outlined" OnClick="ApplyTransmogAsync" Disabled="_look is null" Style="height: 40px">Apply</MudButton>
+                        </div>
+                        <ResultLine Result="_transmogResult" />
+                    }
+                </div>
+            }
+        </section>
+        <div class="app-equipment-column">
+            <section class="app-inventory-panel">
+                <div class="app-panel-heading"><h2>Equipped armor</h2><span>@view.Equipment.Count(x => x.Slot is >= 3 and <= 7) / 5 slots</span></div>
+                <div class="app-equipment-grid">
+                    @foreach (var (number, name) in ArmorSlots)
+                    {
+                        var item = view.Equipment.FirstOrDefault(x => x.Slot == number);
+                        <div class="app-equipment-row">
+                            <span class="app-slot-name">@name</span>
+                            <ItemTile TemplateId="item?.TemplateId" Armor="item?.Armor" Durability="item?.Durability" MaxDurability="item?.MaxDurability" Appearance="item?.Appearance" />
+                            <span class="app-equipment-item">
+                                @(item is null ? "Empty" : item.Name)
+                                @if (item?.Durability is { } d) { <small>Durability @d.ToString("N0") / @item.MaxDurability?.ToString("N0")</small> }
+                            </span>
+                        </div>
+                    }
+                </div>
+                @if (Weapons(view).Any())
+                {
+                    <div class="app-subheading">Weapons &amp; other</div>
+                    <div class="app-weapon-row">
+                        @foreach (var item in Weapons(view))
+                        {
+                            <ItemTile TemplateId="item.TemplateId" Count="@(view.Live ? item.Count : null)" Durability="item.Durability" MaxDurability="item.MaxDurability" Appearance="item.Appearance" />
+                        }
+                    </div>
+                }
+                @if (view.Live)
+                {
+                    <div class="app-armor-total"><MudIcon Icon="@Icons.Material.Filled.Shield" Size="Size.Small" /> Worn armor <strong>@view.Equipment.Where(x => x.Slot is >= 3 and <= 7).Sum(x => x.Armor ?? 0).ToString("#,0.##")</strong></div>
+                }
+            </section>
+            <section class="app-inventory-panel">
+                <div class="app-panel-heading"><h2>Hotbar</h2><span>@view.Hotbar.Count items</span></div>
+                <div class="app-hotbar-grid" aria-label="Hotbar">
+                    @for (var index = 0; index < HotbarSlots(view); index++)
+                    {
+                        var item = view.Live ? view.Hotbar.FirstOrDefault(x => x.Slot == index) : view.Hotbar.ElementAtOrDefault(index);
+                        <ItemTile Number="index + 1" TemplateId="item?.TemplateId" Count="@(view.Live ? item?.Count : null)" Durability="item?.Durability" MaxDurability="item?.MaxDurability" Appearance="item?.Appearance" />
+                    }
+                </div>
+                @if (!view.Live) { <p class="app-note">Saved hotbar items in saved order; positions and counts need the player online.</p> }
+            </section>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public long CharacterId { get; set; }
+    /// <summary>The player when online; null reads the saved inventory.</summary>
+    [Parameter] public OnlinePlayer? Player { get; set; }
+
+    private static readonly (int Number, string Name)[] ArmorSlots = [(3, "Head"), (4, "Chest"), (5, "Hands"), (6, "Legs"), (7, "Feet")];
+    private LoadoutView? _view;
+    private bool _loading;
+    private string? _error, _search = "";
+    private long _loadedFor;
+    private InventoryItem? _selected;
+    private ItemInfo? _look;
+    private ActionResult? _transmogResult;
+
+    private string Source => _view is null ? "" : _view.Live ? "Live from the server" : "As last saved (counts, armor and durability need the player online with the DLL)";
+    private bool CanTransmog => Player is not null && _view?.Live == true && State.Admin?.DllGroup("Items") == true;
+
+    // The game's unarmed placeholders (XX_Unarmed) aren't worth a tile.
+    private static IEnumerable<InventoryItem> Weapons(LoadoutView view) =>
+        view.Equipment.Where(x => x.Slot is < 3 or > 7 && !x.Name.StartsWith("XX_", StringComparison.Ordinal)).OrderBy(x => x.Slot);
+
+    private static int HotbarSlots(LoadoutView view) =>
+        Math.Max(8, view.Live ? Math.Max(view.HotbarSize ?? 0, view.Hotbar.Select(x => x.Slot + 1).DefaultIfEmpty(0).Max()) : view.Hotbar.Count);
+
+    private bool Matches(InventoryItem item) => string.IsNullOrWhiteSpace(_search)
+        || item.Name.Contains(_search, StringComparison.OrdinalIgnoreCase) || item.TemplateId.ToString() == _search.Trim();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedFor != CharacterId)
+        {
+            _loadedFor = CharacterId;
+            _selected = null;
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        if (State.Admin is null)
+            return;
+        _loading = true;
+        _error = null;
+        try
+        {
+            _view = await State.Admin.LoadoutAsync(Player, CharacterId);
+            if (_selected is not null)
+                _selected = _view.Backpack.FirstOrDefault(x => x.Slot == _selected.Slot && x.TemplateId == _selected.TemplateId);
+        }
+        catch (Exception ex) { _error = ex.Message; _view = null; }
+        _loading = false;
+    }
+
+    private void Select(InventoryItem item)
+    {
+        _selected = _selected == item ? null : item;
+        _look = null;
+        _transmogResult = null;
+    }
+
+    private Task<IEnumerable<ItemInfo>> SearchItems(string text, CancellationToken ct) =>
+        Task.FromResult(string.IsNullOrWhiteSpace(text) ? Enumerable.Empty<ItemInfo>() : ItemCatalog.Search(text, 50));
+
+    private async Task ApplyTransmogAsync()
+    {
+        if (_selected is not { } item || _look is not { } look || Player is null)
+            return;
+        _transmogResult = await State.RunAsync($"Transmog {item.Name} → {look.Name} · {Player.CharName}",
+            admin => admin.SetTransmogAsync(Player, item.Slot, look.Id));
+        if (_transmogResult.Ok)
+            await LoadAsync();
+    }
+
+    private async Task Copy(string text)
+    {
+        await JS.InvokeVoidAsync("craApp.copy", text);
+        Snackbar.Add("Copied.", Severity.Normal);
+    }
+}

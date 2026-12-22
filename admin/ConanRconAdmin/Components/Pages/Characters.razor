@@ -1,0 +1,286 @@
+@page "/characters"
+@page "/characters/{Id:long}"
+@inject AppState State
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
+
+<div class="adm-page">
+    <AdminPageHeader Title="Player finder" Description="Every character in the game database, online or not. Offline characters are edited in the database. Online ones are renamed and levelled live through the DLL (Edits group); deletes wait until they log off." />
+    <NeedServer>
+        <div class="adm-split">
+            <AdminCard Title="Search" Icon="@Icons.Material.Filled.PersonSearch" Flush Class="adm-sticky">
+                <div class="adm-card-body" style="padding-bottom: 8px">
+                    <MudTextField @bind-Value="_query" Placeholder="Name, character ID, platform ID or user ID" Adornment="Adornment.End" AdornmentIcon="@Icons.Material.Filled.Search"
+                                  OnAdornmentClick="SearchAsync" OnKeyUp="@(e => e.Key == "Enter" ? SearchAsync() : Task.CompletedTask)" Immediate
+                                  Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </div>
+                @if (_searching) { <MudProgressLinear Indeterminate Color="Color.Primary" /> }
+                @if (_error is not null) { <div class="adm-card-body"><MudAlert Severity="Severity.Error" Dense>@_error</MudAlert></div> }
+                <div class="adm-list app-scroll">
+                    @if (_results is { Count: 0 }) { <AdminEmpty Title="No characters found" /> }
+                    @foreach (var c in _results ?? [])
+                    {
+                        <button class="@($"adm-list-item {(c.Id == Id ? "active" : "")}")" @onclick="() => Go(c.Id)">
+                            <span class="@(IsOnline(c) ? "adm-avatar online" : "adm-avatar")">@Initial(c.Name)</span>
+                            <span class="adm-list-main">
+                                <span class="adm-list-title">@c.Name</span>
+                                <span class="adm-list-meta">ID @c.Id@(c.ClanName is { } clan ? $" · {clan}" : "")</span>
+                            </span>
+                            <span class="adm-list-side">@(c.Level is { } l ? $"Lv {l}" : "")<br />@Ago(c.LastOnlineAt)</span>
+                        </button>
+                    }
+                </div>
+            </AdminCard>
+
+            @if (_character is { } ch)
+            {
+                <div class="adm-stack">
+                    <AdminCard>
+                        <div class="adm-profile">
+                            <span class="@(IsOnline(ch) ? "adm-avatar online" : "adm-avatar")">@Initial(ch.Name)</span>
+                            <div style="min-width: 0; flex: 1">
+                                <h2 class="adm-profile-name">@ch.Name</h2>
+                                <div class="adm-chips">
+                                    <MudChip T="string" Size="Size.Small" Icon="@Icons.Material.Filled.ContentCopy" OnClick="() => Copy(ch.Id.ToString())">ID @ch.Id</MudChip>
+                                    @if (ch.Level is { } level) { <MudChip T="string" Size="Size.Small">Level @level</MudChip> }
+                                    @if (ch.ClanName is { } clan) { <MudChip T="string" Size="Size.Small" Icon="@Icons.Material.Filled.Shield">@clan</MudChip> }
+                                    @if (ch.Alive == false) { <MudChip T="string" Size="Size.Small" Color="Color.Error">Dead</MudChip> }
+                                    @if (IsOnline(ch)) { <MudChip T="string" Size="Size.Small" Color="Color.Success">Online</MudChip> }
+                                    else { <MudChip T="string" Size="Size.Small">Last online @Ago(ch.LastOnlineAt)</MudChip> }
+                                </div>
+                            </div>
+                            @if (Online(ch) is { } live)
+                            {
+                                <MudButton Variant="Variant.Outlined" Href="@($"/players/{Uri.EscapeDataString(live.UserId)}")">Live actions</MudButton>
+                            }
+                        </div>
+                        <div class="adm-player-ids mt-3">
+                            <div><span class="adm-label">Platform ID</span><span class="adm-mono app-clickable" @onclick="() => Copy(ch.PlatformId)">@(ch.PlatformId ?? "—")</span></div>
+                            <div><span class="adm-label">Account ID</span><span class="adm-mono">@(ch.UserId ?? "—")</span></div>
+                            <div><span class="adm-label">Saved position</span><span class="adm-mono app-clickable" title="Copy the teleport command" @onclick="() => Copy(ch.Position?.TeleportCommand)">@(ch.Position?.ToString() ?? "—")</span></div>
+                            <div><span class="adm-label">Clan rank</span><span>@(ch.Rank?.ToString() ?? "—")</span></div>
+                        </div>
+                    </AdminCard>
+
+                    <div class="adm-grid">
+                        <AdminCard Class="adm-span-6" Title="Edit character" Icon="@Icons.Material.Filled.Edit" Subtitle="@(IsOnline(ch) ? "Online: changed live in the game. A rename tells them and kicks them 8 s later, so they rejoin with the new name." : "Written straight to the game database.")">
+                            <div class="adm-stack">
+                                <MudTextField @bind-Value="_name" Label="Name" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                <div class="adm-row">
+                                    <MudNumericField T="int" @bind-Value="_level" Label="Level" Min="1" Max="300" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    <MudSwitch T="bool" @bind-Value="_alive" Label="Alive" Color="Color.Success" Disabled="IsOnline(ch)" />
+                                </div>
+                                <ResultLine Result="_editResult" />
+                                <div class="adm-actions">
+                                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy || (IsOnline(ch) && !LiveEdits)">Save</MudButton>
+                                    @if (IsOnline(ch) && !LiveEdits) { <span class="adm-muted adm-small">Online: turn on Edits in the DLL to change them live, or wait until they log off.</span> }
+                                </div>
+                            </div>
+                        </AdminCard>
+                        <AdminCard Class="adm-span-6" Title="Danger zone" Icon="@Icons.Material.Filled.Warning">
+                            <div class="adm-stack">
+                                <div>
+                                    <MudButton Variant="Variant.Outlined" Color="Color.Error" OnClick="DestroyBuildingsAsync" Disabled="_busy" StartIcon="@Icons.Material.Filled.DeleteSweep">Remove their buildings</MudButton>
+                                    <div class="adm-muted adm-small mt-1">Everything owned by this character directly (not their clan's), using the server's buildingquery.</div>
+                                </div>
+                                <div>
+                                    <MudButton Variant="Variant.Filled" Color="Color.Error" OnClick="DeleteAsync" Disabled="_busy || IsOnline(ch)" StartIcon="@Icons.Material.Filled.PersonRemove">Delete character</MudButton>
+                                    <div class="adm-muted adm-small mt-1">Removes the character, its inventory, stats, buffs and properties. Their account can make a new one.</div>
+                                </div>
+                                <ResultLine Result="_dangerResult" />
+                            </div>
+                        </AdminCard>
+                    </div>
+                    <AdminCard Title="Inventory" Icon="@Icons.Material.Filled.Backpack">
+                        <InventoryPanel CharacterId="ch.Id" Player="Online(ch)" />
+                    </AdminCard>
+                    <AdminCard Title="Character sheet" Icon="@Icons.Material.Filled.QueryStats" Subtitle="Live while they're online, else as last saved">
+                        <CharacterSheetPanel CharacterId="ch.Id" Player="Online(ch)" />
+                    </AdminCard>
+                    @if (ch.ClanId is { } clanId and > 0)
+                    {
+                        <AdminCard Title="Clan members" Icon="@Icons.Material.Filled.Groups" Flush>
+                            <Actions><MudButton Size="Size.Small" OnClick="() => LoadMembersAsync(clanId)">Load</MudButton></Actions>
+                            <ChildContent>
+                                <div class="adm-list">
+                                    @foreach (var m in _members ?? [])
+                                    {
+                                        <button class="adm-list-item" @onclick="() => Go(m.Id)">
+                                            <span class="@(IsOnline(m) ? "adm-avatar online" : "adm-avatar")">@Initial(m.Name)</span>
+                                            <span class="adm-list-main"><span class="adm-list-title">@m.Name</span><span class="adm-list-meta">ID @m.Id · rank @m.Rank</span></span>
+                                            <span class="adm-list-side">@Ago(m.LastOnlineAt)</span>
+                                        </button>
+                                    }
+                                </div>
+                            </ChildContent>
+                        </AdminCard>
+                    }
+                </div>
+            }
+            else if (Id is not null && _loadingCharacter)
+            {
+                <MudProgressLinear Indeterminate Color="Color.Primary" />
+            }
+            else
+            {
+                <AdminCard><AdminEmpty Icon="@Icons.Material.Outlined.PersonSearch" Title="@(Id is { } missing ? $"No character {missing}" : "Find a character")"
+                                     Text="Search by name, character ID, platform ID or user ID. The most recently active come first." /></AdminCard>
+            }
+        </div>
+    </NeedServer>
+</div>
+
+@code {
+    [Parameter] public long? Id { get; set; }
+
+    private string _query = "";
+    private IReadOnlyList<CharacterSummary>? _results;
+    private IReadOnlyList<CharacterSummary>? _members;
+    private CharacterSummary? _character;
+    private bool _searching, _busy, _loadingCharacter;
+    private string? _error;
+    private string _name = "";
+    private int _level;
+    private bool _alive;
+    private ActionResult? _editResult, _dangerResult;
+    private long? _loadedId;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Id != _loadedId)
+        {
+            _loadedId = Id;
+            _members = null;
+            _editResult = _dangerResult = null;
+            await LoadCharacterAsync();
+        }
+    }
+
+    private async Task SearchAsync()
+    {
+        if (State.Admin is null)
+            return;
+        _searching = true;
+        _error = null;
+        try { _results = await State.Admin.FindCharactersAsync(_query.Trim()); }
+        catch (Exception ex) { _error = ex.Message; }
+        _searching = false;
+    }
+
+    private async Task LoadCharacterAsync()
+    {
+        _character = null;
+        if (Id is not { } id || State.Admin is null)
+            return;
+        _loadingCharacter = true;
+        try
+        {
+            _character = await State.Admin.CharacterAsync(id);
+            if (_character is not null)
+            {
+                _name = _character.Name;
+                _level = _character.Level ?? 1;
+                _alive = _character.Alive ?? true;
+            }
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        _loadingCharacter = false;
+    }
+
+    private async Task LoadMembersAsync(long clanId)
+    {
+        if (State.Admin is null)
+            return;
+        try { _members = await State.Admin.ClanMembersAsync(clanId); }
+        catch (Exception ex) { Snackbar.Add(ex.Message, Severity.Error); }
+    }
+
+    private OnlinePlayer? Online(CharacterSummary c) => State.Players.FirstOrDefault(p => p.CharacterId == c.Id);
+    private bool IsOnline(CharacterSummary c) => Online(c) is not null;
+    private bool LiveEdits => State.Admin?.LiveEdits == true;
+
+    private async Task SaveAsync()
+    {
+        if (_character is not { } ch)
+            return;
+        string? name = _name.Trim() != ch.Name ? _name.Trim() : null;
+        int? level = _level != ch.Level ? _level : null;
+        bool? alive = _alive != (ch.Alive ?? true) ? _alive : null;
+        if (name is null && level is null && alive is null)
+        {
+            _editResult = ActionResult.Failed("Nothing changed.");
+            return;
+        }
+        if (await Dialogs.ShowMessageBoxAsync("Edit character", IsOnline(ch) ? $"Change {ch.Name} live in the game?" : $"Write these changes to {ch.Name} in the game database?", "Save", cancelText: "Cancel") != true)
+            return;
+        _busy = true;
+        _editResult = await State.RunAsync($"Edit character {ch.Id}", admin => admin.EditCharacterAsync(ch.Id, name, level, alive));
+        _busy = false;
+        await LoadCharacterAsync();
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_character is not { } ch)
+            return;
+        var typed = await Dialogs.ShowMessageBoxAsync(new MessageBoxOptions
+        {
+            Title = "Delete character",
+            Message = $"Delete {ch.Name} ({ch.Id}) for good? This can't be undone from the app. Take a copy of game.db first if you might want it back.",
+            YesText = "Delete for good",
+            CancelText = "Cancel",
+        });
+        if (typed != true)
+            return;
+        _busy = true;
+        _dangerResult = await State.RunAsync($"Delete character {ch.Id} ({ch.Name})", admin => admin.DeleteCharacterAsync(ch.Id));
+        _busy = false;
+        if (_dangerResult.Ok)
+        {
+            _results = _results?.Where(r => r.Id != ch.Id).ToList();
+            Navigation.NavigateTo("/characters");
+        }
+    }
+
+    private async Task DestroyBuildingsAsync()
+    {
+        if (_character is not { } ch || State.Admin is null)
+            return;
+        int pieces;
+        try { pieces = await State.Admin.CountAsync("COUNT(*)", $"FROM buildings WHERE owner_id = {ch.Id}"); }
+        catch (Exception ex) { _dangerResult = ActionResult.Failed(ex.Message); return; }
+        if (pieces == 0)
+        {
+            _dangerResult = ActionResult.Failed($"{ch.Name} owns no buildings directly.");
+            return;
+        }
+        if (await Dialogs.ShowMessageBoxAsync("Remove buildings", $"Destroy all {pieces:N0} building objects {ch.Name} owns? Their contents go with them.", "Destroy", cancelText: "Cancel") != true)
+            return;
+        _busy = true;
+        _dangerResult = await State.RunAsync($"Destroy buildings of {ch.Id} ({ch.Name})", admin => admin.DestroyBuildingsAsync(ch.Id));
+        _busy = false;
+    }
+
+    private static string Initial(string name) => name.Length > 0 ? name[..1].ToUpperInvariant() : "?";
+
+    public static string Ago(DateTimeOffset? at)
+    {
+        if (at is not { } t)
+            return "never";
+        var span = DateTimeOffset.Now - t;
+        return span.TotalMinutes < 2 ? "just now" : span.TotalHours < 1 ? $"{span.TotalMinutes:0} min ago"
+            : span.TotalDays < 1 ? $"{span.TotalHours:0} h ago" : span.TotalDays < 60 ? $"{span.TotalDays:0} days ago" : t.ToString("d MMM yyyy");
+    }
+
+    private void Go(long id) => Navigation.NavigateTo($"/characters/{id}");
+
+    private async Task Copy(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return;
+        await JS.InvokeVoidAsync("craApp.copy", text);
+        Snackbar.Add(text?.StartsWith("TeleportPlayer") == true ? $"Copied {text}" : "Copied.", Severity.Normal);
+    }
+}

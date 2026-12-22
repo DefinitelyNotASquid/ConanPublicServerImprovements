@@ -1,0 +1,282 @@
+@page "/map"
+@implements IAsyncDisposable
+@inject AppState State
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+
+<div class="adm-page" style="gap: 12px">
+    @if (!_popout)
+    {
+        <AdminPageHeader Title="Map" Description="Players where they are now (live with the DLL, else where the server last saved them). Click a player to pick them; right-click the map for coordinates and teleports." />
+    }
+    <NeedServer>
+        <div class="adm-actions">
+            <MudToggleGroup T="string" Value="_mapKey" ValueChanged="SwitchMapAsync" Size="Size.Small" Outlined Delimiters>
+                <MudToggleItem Value="@("exiled-lands")" Text="Exiled Lands" />
+                <MudToggleItem Value="@("siptah")" Text="Isle of Siptah" />
+            </MudToggleGroup>
+            <MudSwitch T="bool" Value="_heat" ValueChanged="ToggleHeatAsync" Color="Color.Warning" Label="Building heatmap" />
+            <MudSelect T="string" Value="_selected" ValueChanged="SelectAsync" Label="Player" Dense Variant="Variant.Outlined" Margin="Margin.Dense" Style="min-width: 220px" Clearable>
+                @foreach (var p in State.Players.OrderBy(p => p.CharName))
+                {
+                    <MudSelectItem T="string" Value="p.UserId">@p.CharName</MudSelectItem>
+                }
+            </MudSelect>
+            @if (Selected is { } sel)
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="ShowBedsAsync" StartIcon="@Icons.Material.Filled.Bed">Their beds</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Text" Href="@($"/players/{Uri.EscapeDataString(sel.UserId)}")">Open player</MudButton>
+            }
+            <MudSpacer />
+            <span class="adm-muted adm-small">@(State.PlayersAt is { } at ? $"Updated {at:HH:mm:ss}" : "")</span>
+            @if (!_popout)
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="PopOut" StartIcon="@Icons.Material.Filled.OpenInNew">Pop out</MudButton>
+            }
+        </div>
+
+        @if (_clicked is { } point)
+        {
+            <MudPaper Class="adm-card pa-3" Elevation="0">
+                <div class="adm-row" style="align-items: center">
+                    <span class="adm-mono">X @point.X.ToString("0") · Y @point.Y.ToString("0")</span>
+                    <MudNumericField T="double" @bind-Value="_z" Label="Z (height)" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 140px"
+                                     HelperText="The map has no heights: too low lands under the ground, too high is a fall." Disabled="_ground" />
+                    @if (CanGround)
+                    {
+                        <MudSwitch T="bool" @bind-Value="_ground" Label="Snap to ground" Color="Color.Primary" title="The DLL starts high above the spot and the game drops them onto the ground. Not yet tested with a player." />
+                    }
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="CopyPoint" StartIcon="@Icons.Material.Filled.ContentCopy">Copy</MudButton>
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="TeleportMeAsync">Teleport me here</MudButton>
+                    @if (Selected is { } s)
+                    {
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning" OnClick="TeleportSelectedAsync">Teleport @s.CharName here</MudButton>
+                    }
+                    <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="() => _clicked = null" />
+                </div>
+                <ResultLine Result="_result" />
+            </MudPaper>
+        }
+        @if (_bedPick is { } bed && Selected is { } owner)
+        {
+            <MudPaper Class="adm-card pa-3" Elevation="0">
+                <div class="adm-row" style="align-items: center">
+                    <span>@(bed.Clan ? "Clan bed" : "Bed") at <span class="adm-mono">@bed.Position</span></span>
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning" OnClick="SendHomeAsync" StartIcon="@Icons.Material.Filled.Bed">Send @owner.CharName here</MudButton>
+                    <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="() => _bedPick = null" />
+                </div>
+                <ResultLine Result="_result" />
+            </MudPaper>
+        }
+        <div id="@_elementId" class="@(_popout ? "app-map popout" : "app-map")"></div>
+    </NeedServer>
+</div>
+
+@code {
+    private readonly string _elementId = "map-" + Guid.NewGuid().ToString("N")[..8];
+    private DotNetObjectReference<Map>? _self;
+    private string _mapKey = "exiled-lands";
+    private bool _heat, _popout, _ready, _autoMap = true;
+    private string? _selected;
+    private (double X, double Y)? _clicked;
+    private double _z;
+    private bool _ground;
+    private bool CanGround => State.Admin?.DllGroup("PlayerHelp") == true;
+    private bool Ground => _ground && CanGround;
+    private Bed? _bedPick;
+    private IReadOnlyList<Bed> _beds = [];
+    private ActionResult? _result;
+    private const int HeatCell = 7000;
+    private WorldPoint? _at;
+    private string? _atLabel;
+
+    private OnlinePlayer? Selected => State.Players.FirstOrDefault(p => p.UserId == _selected);
+
+    protected override void OnInitialized()
+    {
+        var query = new Uri(Navigation.Uri).Query;
+        _popout = query.Contains("popout=1", StringComparison.Ordinal);
+        var focus = System.Web.HttpUtility.ParseQueryString(query)["focus"];
+        if (!string.IsNullOrEmpty(focus))
+            _selected = focus;
+        // at=x,y: a spot to centre on, such as a container from a clan's Contents.
+        var at = System.Web.HttpUtility.ParseQueryString(query)["at"]?.Split(',');
+        if (at is { Length: 2 } && double.TryParse(at[0], System.Globalization.CultureInfo.InvariantCulture, out var x)
+                                && double.TryParse(at[1], System.Globalization.CultureInfo.InvariantCulture, out var y))
+        {
+            _at = new WorldPoint(x, y, 0);
+            _atLabel = System.Web.HttpUtility.ParseQueryString(query)["label"];
+            if (_at.IsSiptah)
+                _mapKey = "siptah";
+        }
+        State.Changed += OnChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_ready || !State.Connected)
+            return;
+        _self ??= DotNetObjectReference.Create(this);
+        if (_at is null && _autoMap && (Selected?.Location ?? State.Players.FirstOrDefault(p => p.Location is not null)?.Location) is { IsSiptah: true })
+            _mapKey = "siptah";
+        // The map's element only exists once NeedServer shows its content.
+        if (!await JS.InvokeAsync<bool>("craMap.init", _elementId, _mapKey, _self))
+            return;
+        _ready = true;
+        await DrawPlayersAsync();
+        if (_at is { } spot)
+            await JS.InvokeVoidAsync("craMap.pin", _elementId, spot.X, spot.Y, _atLabel);
+        else if (Selected?.Location is { } at)
+            await JS.InvokeVoidAsync("craMap.focus", _elementId, at.X, at.Y);
+        StateHasChanged();
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        if (_ready)
+            await DrawPlayersAsync();
+        StateHasChanged();
+    });
+
+    private async Task DrawPlayersAsync()
+    {
+        var siptah = _mapKey == "siptah";
+        var markers = State.Players.Where(p => p.Location is { } l && l.IsSiptah == siptah)
+            .Select(p => new { id = p.UserId, x = p.Location!.X, y = p.Location.Y, label = p.CharName, live = p.LiveLocation, selected = p.UserId == _selected })
+            .ToList();
+        try { await JS.InvokeVoidAsync("craMap.setPlayers", _elementId, markers); }
+        catch (JSDisconnectedException) { }
+    }
+
+    private async Task SwitchMapAsync(string key)
+    {
+        _mapKey = key;
+        _autoMap = false;
+        _beds = [];
+        _bedPick = null;
+        _clicked = null;
+        await JS.InvokeVoidAsync("craMap.init", _elementId, _mapKey, _self);
+        await DrawPlayersAsync();
+        if (_heat)
+            await DrawHeatAsync();
+    }
+
+    private async Task ToggleHeatAsync(bool on)
+    {
+        _heat = on;
+        if (on)
+            await DrawHeatAsync();
+        else
+            await JS.InvokeVoidAsync("craMap.setHeat", _elementId, Array.Empty<object>(), HeatCell);
+    }
+
+    private async Task DrawHeatAsync()
+    {
+        if (State.Admin is null)
+            return;
+        try
+        {
+            var cells = await State.Admin.HeatmapAsync(_mapKey == "siptah", HeatCell);
+            await JS.InvokeVoidAsync("craMap.setHeat", _elementId, cells.Select(c => new { x = c.X, y = c.Y, count = c.Count }), HeatCell);
+        }
+        catch (Exception ex) { Snackbar.Add(ex.Message, Severity.Error); }
+    }
+
+    private async Task SelectAsync(string? userId)
+    {
+        _selected = userId;
+        _beds = [];
+        _bedPick = null;
+        await JS.InvokeVoidAsync("craMap.setBeds", _elementId, Array.Empty<object>());
+        await DrawPlayersAsync();
+        if (Selected?.Location is { } at)
+        {
+            if (at.IsSiptah != (_mapKey == "siptah"))
+                await SwitchMapAsync(at.IsSiptah ? "siptah" : "exiled-lands");
+            await JS.InvokeVoidAsync("craMap.focus", _elementId, at.X, at.Y);
+        }
+    }
+
+    private async Task ShowBedsAsync()
+    {
+        if (State.Admin is null || Selected is not { CharacterId: { } id } player)
+            return;
+        try
+        {
+            _beds = await State.Admin.BedsAsync(id, player.ClanId);
+            var siptah = _mapKey == "siptah";
+            await JS.InvokeVoidAsync("craMap.setBeds", _elementId, _beds.Where(b => b.Position.IsSiptah == siptah)
+                .Select(b => new { id = b.ObjectId, x = b.Position.X, y = b.Position.Y, clan = b.Clan, label = $"{(b.Clan ? "Clan bed" : "Bed")} ({b.Owner})" }));
+            Snackbar.Add(_beds.Count == 0 ? "No beds or bedrolls." : $"{_beds.Count} beds. Click one to send {player.CharName} there.", Severity.Info);
+        }
+        catch (Exception ex) { Snackbar.Add(ex.Message, Severity.Error); }
+    }
+
+    [JSInvokable]
+    public Task MapRightClicked(double x, double y) => InvokeAsync(() =>
+    {
+        _clicked = (x, y);
+        _bedPick = null;
+        _result = null;
+        _z = Selected?.Location?.Z ?? 0;
+        StateHasChanged();
+    });
+
+    [JSInvokable]
+    public Task PlayerClicked(string userId) => InvokeAsync(async () =>
+    {
+        _selected = userId;
+        await DrawPlayersAsync();
+        StateHasChanged();
+    });
+
+    [JSInvokable]
+    public Task BedClicked(long objectId) => InvokeAsync(() =>
+    {
+        _bedPick = _beds.FirstOrDefault(b => b.ObjectId == objectId);
+        _clicked = null;
+        _result = null;
+        StateHasChanged();
+    });
+
+    private async Task CopyPoint()
+    {
+        if (_clicked is { } p)
+        {
+            var command = new WorldPoint(p.X, p.Y, _z).TeleportCommand;
+            await JS.InvokeVoidAsync("craApp.copy", command);
+            Snackbar.Add($"Copied {command}", Severity.Normal);
+        }
+    }
+
+    private async Task TeleportMeAsync()
+    {
+        if (_clicked is { } p)
+            _result = await State.RunAsync("Teleport me", async admin => await admin.TeleportAsync(await admin.AdminAsync(), new WorldPoint(p.X, p.Y, _z), ground: Ground));
+    }
+
+    private async Task TeleportSelectedAsync()
+    {
+        if (_clicked is { } p && Selected is { } player)
+            _result = await State.RunAsync($"Teleport · {player.CharName}", admin => admin.TeleportAsync(player, new WorldPoint(p.X, p.Y, _z), ground: Ground));
+    }
+
+    private async Task SendHomeAsync()
+    {
+        if (_bedPick is { } bed && Selected is { } player)
+            _result = await State.RunAsync($"Send home · {player.CharName}", admin => admin.TeleportAsync(player, bed.Position with { Z = bed.Position.Z + 120 }));
+    }
+
+    private void PopOut() =>
+        App.OpenWindow("/map?popout=1" + (_selected is null ? "" : "&focus=" + Uri.EscapeDataString(_selected)), $"Map · {State.Server?.Name}");
+
+    public async ValueTask DisposeAsync()
+    {
+        State.Changed -= OnChanged;
+        try { await JS.InvokeVoidAsync("craMap.dispose", _elementId); }
+        catch (JSDisconnectedException) { }
+        catch (InvalidOperationException) { }
+        _self?.Dispose();
+    }
+}

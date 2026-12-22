@@ -1,0 +1,78 @@
+@* Journey progress from the DLL, with the stuck-journey helpers. *@
+@inject AppState State
+@inject IDialogService Dialogs
+
+<DllNote Group="QuestFixes" Text="Journeys are read from the game while the player is online. That needs" />
+<AdminCard Title="Journeys" Icon="@Icons.Material.Filled.Route" Flush Subtitle="Finish a step or a whole journey for a player the game won't let progress.">
+    <Actions><MudIconButton Icon="@Icons.Material.Filled.Refresh" OnClick="LoadAsync" Size="Size.Small" Disabled="!Usable" /></Actions>
+    <ChildContent>
+        @if (_loading) { <MudProgressLinear Indeterminate Color="Color.Primary" /> }
+        <div class="adm-card-body" style="padding-bottom: 0"><ResultLine Result="_result" /></div>
+        @if (_error is not null) { <div class="adm-card-body"><MudAlert Severity="Severity.Warning" Dense>@_error</MudAlert></div> }
+        @if (_journeys is { Count: > 0 })
+        {
+            <MudSimpleTable Dense Hover Class="adm-table" Elevation="0">
+                <thead><tr><th>Journey</th><th>Status</th><th>Step</th><th>Current step</th><th></th></tr></thead>
+                <tbody>
+                @foreach (var j in _journeys)
+                {
+                    <tr>
+                        <td class="adm-mono">@j.Journey</td>
+                        <td>@j.Status@(j.Unlocked ? "" : " (locked)")</td>
+                        <td>@j.Step / @j.Steps</td>
+                        <td class="adm-mono adm-small">@j.CurrentStep</td>
+                        <td class="adm-nowrap">
+                            @if (j.Status != "Complete" && j.Unlocked)
+                            {
+                                <MudButton Size="Size.Small" OnClick="() => RunAsync(j, false)">Finish step</MudButton>
+                                <MudButton Size="Size.Small" OnClick="() => RunAsync(j, true)">Finish journey</MudButton>
+                            }
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </MudSimpleTable>
+        }
+    </ChildContent>
+</AdminCard>
+
+@code {
+    [Parameter, EditorRequired] public long CharacterId { get; set; }
+    private IReadOnlyList<JourneyEntry>? _journeys;
+    private bool _loading;
+    private string? _error;
+    private long _loadedFor;
+    private ActionResult? _result;
+
+    private bool Usable => State.Admin?.DllGroup("QuestFixes") == true;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedFor != CharacterId)
+        {
+            _loadedFor = CharacterId;
+            _result = null;
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        if (!Usable || State.Admin is null)
+            return;
+        _loading = true;
+        _error = null;
+        try { _journeys = await State.Admin.JourneysAsync(CharacterId); }
+        catch (Exception ex) { _error = ex.Message; _journeys = null; }
+        _loading = false;
+    }
+
+    private async Task RunAsync(JourneyEntry journey, bool whole)
+    {
+        var what = whole ? $"the whole journey {journey.Journey}" : $"the current step of {journey.Journey}";
+        if (await Dialogs.ShowMessageBoxAsync("Journey", $"Finish {what}? The player gets the step's rewards as if they had done it.", "Finish", cancelText: "Cancel") != true)
+            return;
+        _result = await State.RunAsync($"Journey {(whole ? "complete" : "step")} {journey.Journey}", admin => admin.JourneyAsync(CharacterId, journey.Journey, whole));
+        await LoadAsync();
+    }
+}

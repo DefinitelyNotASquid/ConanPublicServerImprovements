@@ -1,0 +1,128 @@
+@page "/players"
+@page "/players/{UserId}"
+@implements IDisposable
+@inject AppState State
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
+
+<div class="adm-page">
+    <AdminPageHeader Title="Players" Description="Who is online now, and everything you can do to them. Each action re-reads the player list first, so it can never land on someone who just left.">
+        <Actions>
+            <span class="adm-muted adm-small">@(State.PlayersAt is { } at ? $"Updated {at:HH:mm:ss}" : "")</span>
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="State.RefreshPlayersAsync">Refresh</MudButton>
+        </Actions>
+    </AdminPageHeader>
+    <NeedServer>
+        <div class="adm-split">
+            <AdminCard Title="Online" Icon="@Icons.Material.Filled.People" Flush Class="adm-sticky">
+                <div class="adm-card-body" style="padding-bottom: 8px">
+                    <MudTextField @bind-Value="_filter" Immediate Placeholder="Filter by name, account or ID" Adornment="Adornment.Start"
+                                  AdornmentIcon="@Icons.Material.Filled.Search" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable />
+                </div>
+                <div class="adm-list">
+                    @if (Filtered.Count == 0)
+                    {
+                        <AdminEmpty Icon="@Icons.Material.Outlined.PeopleOutline" Title="@(State.Players.Count == 0 ? "Nobody online" : "No match")" />
+                    }
+                    @foreach (var player in Filtered)
+                    {
+                        <button class="@($"adm-list-item {(Selected?.UserId == player.UserId ? "active" : "")}")" @onclick="() => Select(player)">
+                            <span class="adm-avatar online">@Initial(player.CharName)</span>
+                            <span class="adm-list-main">
+                                <span class="adm-list-title">@player.CharName</span>
+                                <span class="adm-list-meta">@player.AccountName@(player.ClanName is { } clan ? $" · {clan}" : "")</span>
+                            </span>
+                            <span class="adm-list-side">@(player.Level is { } level ? $"Lv {level}" : "")</span>
+                        </button>
+                    }
+                </div>
+            </AdminCard>
+
+            @if (Selected is { } p)
+            {
+                <div class="adm-stack">
+                    <AdminCard>
+                        <div class="adm-profile">
+                            <span class="adm-avatar online">@Initial(p.CharName)</span>
+                            <div style="min-width: 0; flex: 1">
+                                <h2 class="adm-profile-name">@p.CharName</h2>
+                                <div class="adm-chips">
+                                    @if (p.CharacterId is { } id) { <MudChip T="string" Size="Size.Small" OnClick="() => Copy(id.ToString())" Icon="@Icons.Material.Filled.ContentCopy">ID @id</MudChip> }
+                                    @if (p.Level is { } level) { <MudChip T="string" Size="Size.Small">Level @level</MudChip> }
+                                    @if (p.ClanName is { } clan) { <MudChip T="string" Size="Size.Small" Icon="@Icons.Material.Filled.Shield">@clan</MudChip> }
+                                    @if (p.State is { } state) { <MudChip T="string" Size="Size.Small" Color="@(state == "Dead" ? Color.Error : Color.Default)">@state</MudChip> }
+                                </div>
+                            </div>
+                            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Map" Href="@($"/map?focus={Uri.EscapeDataString(p.UserId)}")">Map</MudButton>
+                        </div>
+                        <div class="adm-player-ids mt-3">
+                            <div><span class="adm-label">Account</span><span class="adm-player-id">@p.AccountName <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ContentCopy" OnClick="() => Copy(p.AccountName)" /></span></div>
+                            <div><span class="adm-label">Platform ID</span><span class="adm-player-id adm-mono">@p.PlatformId <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ContentCopy" OnClick="() => Copy(p.PlatformId)" /></span></div>
+                            <div><span class="adm-label">User ID</span><span class="adm-player-id adm-mono">@p.UserId <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ContentCopy" OnClick="() => Copy(p.UserId)" /></span></div>
+                            <div><span class="adm-label">@(p.LiveLocation ? "Location (live)" : "Location (last save)")</span>
+                                <span class="adm-player-id adm-mono">@(p.Location?.ToString() ?? "—")
+                                    @if (p.Location is { } loc) { <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ContentCopy" title="Copy the teleport command" OnClick="() => Copy(loc.TeleportCommand)" /> }</span></div>
+                        </div>
+                    </AdminCard>
+
+                    <MudTabs Elevation="0" Class="adm-tabs" TabPanelsClass="pt-4" @bind-ActivePanelIndex="_tab">
+                        <MudTabPanel Text="Actions" Icon="@Icons.Material.Filled.Bolt">
+                            <PlayerActions Player="p" />
+                        </MudTabPanel>
+                        <MudTabPanel Text="Inventory" Icon="@Icons.Material.Filled.Backpack">
+                            @if (p.CharacterId is { } id) { <InventoryPanel CharacterId="id" Player="p" /> }
+                        </MudTabPanel>
+                        <MudTabPanel Text="Stats" Icon="@Icons.Material.Filled.QueryStats">
+                            @if (p.CharacterId is { } id && _tab == 2)
+                            {
+                                <CharacterSheetPanel CharacterId="id" Player="@(State.Admin?.HasDll == true ? p : null)" />
+                            }
+                        </MudTabPanel>
+                        <MudTabPanel Text="Quests" Icon="@Icons.Material.Filled.AssignmentTurnedIn">
+                            @if (p.CharacterId is { } id) { <QuestPanel CharacterId="id" /> }
+                        </MudTabPanel>
+                        <MudTabPanel Text="Journeys" Icon="@Icons.Material.Filled.Route">
+                            @if (p.CharacterId is { } id) { <JourneyPanel CharacterId="id" /> }
+                        </MudTabPanel>
+                    </MudTabs>
+                </div>
+            }
+            else
+            {
+                <AdminCard><AdminEmpty Icon="@Icons.Material.Outlined.TouchApp" Title="Pick a player" Text="Their details and actions show here." /></AdminCard>
+            }
+        </div>
+    </NeedServer>
+</div>
+
+@code {
+    [Parameter] public string? UserId { get; set; }
+    private string _filter = "";
+    private int _tab;
+
+    private OnlinePlayer? Selected => State.Players.FirstOrDefault(p => p.UserId == UserId);
+
+    private List<OnlinePlayer> Filtered => State.Players
+        .Where(p => _filter.Length == 0 || p.CharName.Contains(_filter, StringComparison.OrdinalIgnoreCase)
+                    || p.AccountName.Contains(_filter, StringComparison.OrdinalIgnoreCase) || p.PlatformId.Contains(_filter)
+                    || p.CharacterId?.ToString() == _filter)
+        .OrderBy(p => p.CharName, StringComparer.OrdinalIgnoreCase).ToList();
+
+    protected override void OnInitialized() => State.Changed += OnChanged;
+
+    private void Select(OnlinePlayer player) => Navigation.NavigateTo($"/players/{Uri.EscapeDataString(player.UserId)}");
+
+    private static string Initial(string name) => name.Length > 0 ? name[..1].ToUpperInvariant() : "?";
+
+    private async Task Copy(string text)
+    {
+        await JS.InvokeVoidAsync("craApp.copy", text);
+        Snackbar.Add(text?.StartsWith("TeleportPlayer") == true ? $"Copied {text}" : "Copied.", Severity.Normal);
+    }
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => State.Changed -= OnChanged;
+}

@@ -1,0 +1,77 @@
+@* Open quest tasks from the DLL, with the stuck-quest helpers. *@
+@inject AppState State
+@inject IDialogService Dialogs
+
+<DllNote Group="QuestFixes" Text="Quests are read from the game while the player is online. That needs" />
+<AdminCard Title="Quests" Icon="@Icons.Material.Filled.AssignmentTurnedIn" Flush Subtitle="Open tasks. Advance one only when a player is truly stuck.">
+    <Actions>
+        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="NpcsAsync" Disabled="!Usable">Re-spawn quest NPCs</MudButton>
+        <MudIconButton Icon="@Icons.Material.Filled.Refresh" OnClick="LoadAsync" Size="Size.Small" Disabled="!Usable" />
+    </Actions>
+    <ChildContent>
+        @if (_loading) { <MudProgressLinear Indeterminate Color="Color.Primary" /> }
+        <div class="adm-card-body" style="padding-bottom: 0"><ResultLine Result="_result" /></div>
+        @if (_error is not null) { <div class="adm-card-body"><MudAlert Severity="Severity.Warning" Dense>@_error</MudAlert></div> }
+        @if (_tasks is { Count: 0 }) { <AdminEmpty Title="No open quest tasks" /> }
+        @if (_tasks is { Count: > 0 })
+        {
+            <MudSimpleTable Dense Hover Class="adm-table" Elevation="0">
+                <thead><tr><th>Quest</th><th>Task</th><th>Count</th><th></th></tr></thead>
+                <tbody>
+                @foreach (var task in _tasks)
+                {
+                    <tr>
+                        <td class="adm-mono">@task.Quest</td>
+                        <td class="adm-mono">@task.Task</td>
+                        <td>@task.Count</td>
+                        <td>@if (task.CanAdvance) { <MudButton Size="Size.Small" OnClick="() => AdvanceAsync(task)">Advance</MudButton> }</td>
+                    </tr>
+                }
+                </tbody>
+            </MudSimpleTable>
+        }
+    </ChildContent>
+</AdminCard>
+
+@code {
+    [Parameter, EditorRequired] public long CharacterId { get; set; }
+    private IReadOnlyList<QuestTask>? _tasks;
+    private bool _loading;
+    private string? _error;
+    private long _loadedFor;
+    private ActionResult? _result;
+
+    private bool Usable => State.Admin?.DllGroup("QuestFixes") == true;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedFor != CharacterId)
+        {
+            _loadedFor = CharacterId;
+            _result = null;
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        if (!Usable || State.Admin is null)
+            return;
+        _loading = true;
+        _error = null;
+        try { _tasks = await State.Admin.QuestsAsync(CharacterId); }
+        catch (Exception ex) { _error = ex.Message; _tasks = null; }
+        _loading = false;
+    }
+
+    private async Task AdvanceAsync(QuestTask task)
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Advance quest task", $"Count one step of {task.Task} in {task.Quest} as done?", "Advance", cancelText: "Cancel") != true)
+            return;
+        _result = await State.RunAsync($"Quest advance {task.Quest}/{task.Task}", admin => admin.QuestAdvanceAsync(CharacterId, task, 1));
+        await LoadAsync();
+    }
+
+    private async Task NpcsAsync() =>
+        _result = await State.RunAsync("Re-spawn quest NPCs", admin => admin.QuestNpcsAsync(CharacterId));
+}
