@@ -22,11 +22,14 @@
         <ApplicationId>io.github.definitelynotasquid.conanrconadmin</ApplicationId>
 
         <!-- Versions -->
-        <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
+        <!-- One version for the app and the DLL: the repository's VERSION file. -->
+        <ApplicationDisplayVersion>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\..\VERSION').Trim())</ApplicationDisplayVersion>
         <ApplicationVersion>1</ApplicationVersion>
 
         <!-- To develop, package, and publish an app to the Microsoft Store, see: https://aka.ms/MauiTemplateUnpackaged -->
         <WindowsPackageType>None</WindowsPackageType>
+        <!-- English only: leaves out about 200 translation folders from the runtime packages. -->
+        <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
 
         <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</SupportedOSPlatformVersion>
         <TargetPlatformMinVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</TargetPlatformMinVersion>

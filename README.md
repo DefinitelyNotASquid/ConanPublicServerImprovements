@@ -27,9 +27,11 @@ describes each one.
 ## Install
 
 1. Stop the server.
-2. Put `winmm.dll` and `ConanPublicServerImprovements.ini` in `ConanSandbox\Binaries\Win64`, beside
-   `ConanSandboxServer-Win64-Shipping.exe`.
-3. Edit the ini as you like, then start the server.
+2. Put `winmm.dll` in `ConanSandbox\Binaries\Win64`, beside `ConanSandboxServer-Win64-Shipping.exe`.
+3. Put `ConanPublicServerImprovements.ini` in `ConanSandbox\Saved\Config\WindowsServer`, beside `ServerSettings.ini`.
+   Hosts usually let you edit files there, so you can change settings later without asking them. Beside the DLL
+   works too, but a copy in `Saved\Config\WindowsServer` wins.
+4. Edit the ini as you like, then start the server. Changes to it apply within 5 seconds, without a restart.
 
 Only one `winmm.dll` can be installed. This replaces the standalone ConanBattlEyeFix and
 ConanAccountRescueFix files, which do a subset of the same thing. Remove those first.
@@ -59,14 +61,18 @@ part of the game alone. The other fixes keep working.
 
 ## Turn it off
 
-- **Everything:** create an empty file named `ConanPublicServerImprovements.disabled` beside the DLL. This
-  takes effect live, or at the next start.
+- **Everything:** create an empty file named `ConanPublicServerImprovements.disabled` beside the DLL or in
+  `Saved\Config\WindowsServer`. This takes effect live, or at the next start.
 - **One fix:** set its `Enabled=false` in the ini.
 - **Remove it:** stop the server and delete `winmm.dll`.
 
 ## Admin app
 
-[Conan RCON Admin](admin/README.md) is a Windows app for running a Conan Exiles server over RCON: players online and what to do with them, a map, a player finder, the building and land-claim report, clans, the raid log, bans, broadcasts and a console. It works on any server; on one with this DLL it can do more and check that each action worked.
+[Conan RCON Admin](admin/README.md) is a Windows app for running a Conan Exiles server over RCON: players online and what to do with them, a map, a player finder, the building and land-claim report, clans, the raid log, bans, broadcasts and a console. It works on any server; on one with this DLL it can do more and check that each action worked. Download `ConanRconAdmin-<version>-win-x64.zip` from the [releases](https://github.com/DefinitelyNotASquid/ConanPublicServerImprovements/releases), unzip it anywhere and run `ConanRconAdmin.exe`. Nothing needs installing.
+
+## Server tuning
+
+[Server tuning notes](docs/SERVER-TUNING.md): the config changes we made on our own server (log trimming, bandwidth, ports for a second server, restarts), each marked with whether we measured its effect.
 
 ## How it works
 

@@ -36,6 +36,10 @@ It works on any server with RCON turned on. The DLL isn't needed, but with it th
 - **Teleport heights.** The map has no ground heights, so a teleport from the map uses the Z you give. That's the selected player's own height by default.
 - **Names.** Characters whose account name holds a double quote can't be reached with `con`, which the fallbacks need.
 
+## Download
+
+Each [release](https://github.com/DefinitelyNotASquid/ConanPublicServerImprovements/releases) has `ConanRconAdmin-<version>-win-x64.zip`. Unzip it anywhere and run `ConanRconAdmin.exe`. It brings its own .NET and Windows App runtimes, so nothing needs installing. Needs Windows 10 (1809) or 11, 64-bit.
+
 ## Build
 
 Needs Windows 10 or 11 and the .NET 10 SDK with the MAUI workload (`dotnet workload install maui-windows`).

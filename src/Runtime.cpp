@@ -3101,10 +3101,14 @@ void WorldEventsPlanTick() {
         }
     }
 }
-// Settings: ConanPublicServerImprovements.ini beside the DLL, read at start and every 5 seconds after.
+// Settings: ConanPublicServerImprovements.ini in Saved\Config\WindowsServer if it's there, otherwise beside the DLL.
+// Read at start and every 5 seconds after.
 // A missing file, section or key uses the default: the three bug fixes on, every optional rule off.
 // World event settings are read once, before the event tables are changed, so they need a restart.
 std::filesystem::path SettingsPath() {
+    auto config = ServerConfigDirectory(logDirectory) / L"ConanPublicServerImprovements.ini";
+    if (GetFileAttributesW(config.c_str()) != INVALID_FILE_ATTRIBUTES)
+        return config;
     return logDirectory / L"ConanPublicServerImprovements.ini";
 }
 std::wstring SettingText(const wchar_t *section, const wchar_t *key, const wchar_t *fallback) {
@@ -3217,7 +3221,9 @@ void ReadSettings() {
         arenaBoxes = boxes;
     }
     auto onOff = [](bool on) { return std::string(on ? "on" : "off"); };
-    auto summary = std::string(exists ? "" : "no ConanPublicServerImprovements.ini, defaults in use; ") +
+    auto summary = std::string(exists ? (SettingsPath().parent_path() == logDirectory ? "from Binaries\\Win64; "
+                                                                                      : "from Saved\\Config\\WindowsServer; ")
+                                      : "no ConanPublicServerImprovements.ini, defaults in use; ") +
                    "Corrupting Curse fix " + onOff(!curseFixOff) + ", BattlEye kick guard " +
                    onOff(!battlEyeKickGuardOff) + " (message " + onOff(!battlEyeKickNoticeOff) +
                    "), account rescue " + onOff(!accountRescueOff) + ", claim body rule " + onOff(!claimCorpseOff) +

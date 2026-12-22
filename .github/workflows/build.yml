@@ -38,14 +38,32 @@ jobs:
           "$hash  winmm.dll" | Set-Content "$stage\SHA256SUMS.txt" -Encoding ascii
           Compress-Archive "$stage\*" "out\ConanPublicServerImprovements-$version.zip"
           "winmm.dll SHA-256: $hash" >> $env:GITHUB_STEP_SUMMARY
+      - name: Install .NET 10 and the MAUI workload (for the admin app)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish the admin app (self-contained, no install needed)
+        shell: pwsh
+        run: |
+          dotnet workload install maui-windows
+          dotnet test admin/ConanRconAdmin.Tests -c Release
+          dotnet publish admin/ConanRconAdmin/ConanRconAdmin.csproj -c Release -f net10.0-windows10.0.19041.0 -r win-x64 `
+            -p:SelfContained=true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -o out\app
+          $version = (Get-Content VERSION -Raw).Trim()
+          Compress-Archive out\app\* "out\ConanRconAdmin-$version-win-x64.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: ConanPublicServerImprovements
-          path: out/ConanPublicServerImprovements-*.zip
+          path: |
+            out/ConanPublicServerImprovements-*.zip
+            out/ConanRconAdmin-*.zip
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          # A tag such as v1.1.0-beta.1 is published as a pre-release, which the app's update check ignores.
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             out/ConanPublicServerImprovements-*.zip
+            out/ConanRconAdmin-*.zip
             out/package/SHA256SUMS.txt

@@ -12,10 +12,19 @@ inline std::filesystem::path ModuleDirectory(HMODULE module) {
         return {};
     return std::filesystem::path(path).parent_path();
 }
+// ConanSandbox\Saved\Config\WindowsServer, worked out from the DLL's folder (ConanSandbox\Binaries\Win64). Hosts
+// usually let server owners edit files there even when the Binaries folder is locked.
+inline std::filesystem::path ServerConfigDirectory(const std::filesystem::path &directory) {
+    return directory.parent_path().parent_path() / L"Saved" / L"Config" / L"WindowsServer";
+}
 inline bool Disabled(const std::filesystem::path &directory) {
     wchar_t value[8]{};
+    auto present = [](const std::filesystem::path &folder) {
+        return GetFileAttributesW((folder / L"ConanPublicServerImprovements.disabled").c_str()) !=
+               INVALID_FILE_ATTRIBUTES;
+    };
     return (GetEnvironmentVariableW(L"CONAN_IMPROVEMENTS_DISABLED", value, ARRAYSIZE(value)) && value[0] == L'1') ||
-           GetFileAttributesW((directory / L"ConanPublicServerImprovements.disabled").c_str()) != INVALID_FILE_ATTRIBUTES;
+           present(directory) || present(ServerConfigDirectory(directory));
 }
 inline void Log(const std::filesystem::path &directory, const char *file, const std::string &message) {
     auto handle = CreateFileW((directory / file).c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,

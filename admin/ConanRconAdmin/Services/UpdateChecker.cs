@@ -6,7 +6,7 @@ namespace ConanRconAdmin.Services;
 public sealed record UpdateInfo(string Version, string Url);
 
 /// <summary>
-/// Looks for a newer release of the app on GitHub (tags "admin-v1.2.3"). That request is the only one the app makes
+/// Looks for a newer release on GitHub (tags "v1.2.3"; each release carries the app and the DLL). That request is the only one the app makes
 /// to anything but your servers, and it is off when "Check for updates" is.
 /// </summary>
 public static class UpdateChecker
@@ -32,7 +32,7 @@ public static class UpdateChecker
             if (release.GetProperty("draft").GetBoolean() || release.GetProperty("prerelease").GetBoolean())
                 continue;
             var tag = release.GetProperty("tag_name").GetString() ?? "";
-            if (!tag.StartsWith("admin-v", StringComparison.OrdinalIgnoreCase) || !Version.TryParse(tag[7..], out var version))
+            if (!tag.StartsWith('v') || !Version.TryParse(tag[1..], out var version))
                 continue;
             if (best is null || version > best)
             {
@@ -51,11 +51,12 @@ public static class Changelog
 {
     public static readonly (string Version, string[] Notes)[] Entries =
     [
-        ("0.1.0",
+        ("1.1.0",
         [
-            "First version: saved servers, live player list and actions, character finder, map with players, beds and building heatmap.",
+            "First release: saved servers, live player list and actions, character finder, map with players, beds and building heatmap.",
             "Building and land-claim report, abandoned bases, raid log, clans, bans and whitelist, broadcasts with presets, RCON console.",
             "With the ConanPublicServerImprovements DLL: checked kill, teleport, messages, items, feats, recipes, transmog, inventory, quests, journeys and world events.",
+            "Also with the DLL: character sheets with attributes, perks and armor, item icons in inventories, each clan's contents and followers, and live renames of characters and clans.",
         ]),
     ];
 }
