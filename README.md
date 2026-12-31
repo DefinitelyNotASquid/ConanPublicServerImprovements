@@ -77,8 +77,8 @@ part of the game alone. The other fixes keep working.
 ## How it works
 
 Windows loads `winmm.dll` from the game's folder before its own copy. Every winmm call the server makes is
-passed on unchanged to the real `System32\winmm.dll`; these are the 20 functions the server and its Steam DLLs
-use. Then:
+passed on unchanged to the real `System32\winmm.dll`. The file has every function the real one has, so other
+software loaded into the server, such as a host's monitoring tools, keeps working too. Then:
 
 1. It hashes the server executable. On an unsupported build it stops here.
 2. It waits 30 seconds, then finds the engine's object table and its central function dispatcher
