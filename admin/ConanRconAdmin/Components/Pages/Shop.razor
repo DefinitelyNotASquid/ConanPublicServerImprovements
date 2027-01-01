@@ -80,11 +80,18 @@
                 <AdminCard Class="adm-span-5" Title="Economy" Icon="@Icons.Material.Filled.Paid">
                     <div class="adm-stack">
                         <MudSwitch T="bool" @bind-Value="_enabled" Color="Color.Primary" Label="Shop and rewards on" Disabled="@Locked" />
-                        <MudNumericField T="int" @bind-Value="_npc" Label="Coins per NPC kill (0 = none)" Min="0" Max="100000" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@Locked" />
-                        <MudNumericField T="int" @bind-Value="_boss" Label="Coins per boss kill (0 = none)" Min="0" Max="100000" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@Locked" HelperText="Only the player who kills it is paid." />
+                        <div class="adm-row">
+                            <MudNumericField T="int" @bind-Value="_npc" Label="Coins per NPC kill (0 = none)" Min="0" Max="100000" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@Locked" />
+                            <MudNumericField T="int" @bind-Value="_npcChance" Label="Chance to pay (%)" Min="1" Max="100" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(Locked || !_shop.Settings.ContainsKey("npcchance"))" Style="max-width: 130px" />
+                        </div>
+                        <div class="adm-row">
+                            <MudNumericField T="int" @bind-Value="_boss" Label="Coins per boss kill (0 = none)" Min="0" Max="100000" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@Locked" HelperText="Only the player who kills it is paid." />
+                            <MudNumericField T="int" @bind-Value="_bossChance" Label="Chance to pay (%)" Min="1" Max="100" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(Locked || !_shop.Settings.ContainsKey("npcchance"))" Style="max-width: 130px" />
+                        </div>
                         <div class="adm-row">
                             <MudNumericField T="int" @bind-Value="_time" Label="Coins for time online" Min="0" Max="100000" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@Locked" />
                             <MudNumericField T="int" @bind-Value="_minutes" Label="Every (minutes)" Min="1" Max="1440" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@Locked" />
+                            <MudNumericField T="int" @bind-Value="_timeChance" Label="Chance to pay (%)" Min="1" Max="100" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(Locked || !_shop.Settings.ContainsKey("npcchance"))" Style="max-width: 130px" />
                         </div>
                         <MudSwitch T="bool" @bind-Value="_skipIdle" Color="Color.Primary" Label="Only count time spent moving" Disabled="@Locked" />
                         <div class="adm-actions"><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveSettingsAsync" Disabled="@(Locked || !Changes().Any())">Save</MudButton></div>
@@ -133,7 +140,7 @@
     private int _quantity = 1, _price = 1;
 
     private bool _enabled, _skipIdle;
-    private int _npc, _boss, _time, _minutes = 5;
+    private int _npc, _boss, _time, _minutes = 5, _npcChance = 100, _bossChance = 100, _timeChance = 100;
 
     private bool Locked => _busy || State.Admin?.DllGroup("Economy") != true;
 
@@ -179,12 +186,16 @@
             _boss = Number(shop, "bosskill");
             _time = Number(shop, "timeamount");
             _minutes = Math.Max(1, Number(shop, "timeminutes"));
+            (_npcChance, _bossChance, _timeChance) = (Chance(shop, "npcchance"), Chance(shop, "bosschance"), Chance(shop, "timechance"));
         }
         catch (Exception ex) { _error = ex.Message; }
         finally { _busy = false; }
     }
 
     private static int Number(ShopState shop, string name) => int.TryParse(shop.Setting(name), out var value) ? value : 0;
+
+    // A DLL from before chances existed doesn't list them, and always pays.
+    private static int Chance(ShopState shop, string name) => shop.Settings.ContainsKey(name) ? Number(shop, name) : 100;
 
     private Task<IEnumerable<ItemInfo>> SearchItems(string? text, CancellationToken ct) =>
         Task.FromResult(long.TryParse(text, out var id) && ItemCatalog.Find(id) is null && id is > 0 and <= int.MaxValue
@@ -253,9 +264,10 @@
             return [];
         return new (string Name, string Value)[]
         {
+            ("npcchance", $"{_npcChance}"), ("bosschance", $"{_bossChance}"), ("timechance", $"{_timeChance}"),
             ("npckill", $"{_npc}"), ("bosskill", $"{_boss}"), ("timeamount", $"{_time}"), ("timeminutes", $"{_minutes}"),
             ("skipidle", _skipIdle ? "true" : "false"), ("enabled", _enabled ? "true" : "false") // last, so it opens with the new amounts
-        }.Where(change => !change.Value.Equals(_shop.Setting(change.Name), StringComparison.OrdinalIgnoreCase));
+        }.Where(change => _shop.Settings.ContainsKey(change.Name) && !change.Value.Equals(_shop.Setting(change.Name), StringComparison.OrdinalIgnoreCase));
     }
 
     private async Task SaveSettingsAsync()

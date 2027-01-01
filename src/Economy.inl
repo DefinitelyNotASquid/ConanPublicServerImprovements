@@ -11,7 +11,7 @@ constexpr int economyMaxAmount = 1000000; // most coins or items one payment or 
 std::atomic<bool> economyOn{false}, economyAccount{false}, economySkipIdle{false}, rconEconomyOn{false},
     settingsReadRequested{false};
 std::atomic<int> economyCoinItem{11020}, economyNpcKill{0}, economyBossKill{0}, economyTimeAmount{0},
-    economyTimeMinutes{5}, economyHistoryDays{30};
+    economyTimeMinutes{5}, economyHistoryDays{30}, economyNpcChance{100}, economyBossChance{100}, economyTimeChance{100};
 std::atomic<uint64_t> economyPaid{0}, economyBought{0}, economyErrors{0};
 std::mutex economyMutex; // the texts below and the two queues
 std::string economyCoinName = "Bronze Coins";
@@ -304,6 +304,13 @@ std::string EconomyHelp() {
 }
 
 // ---- Rewards ----
+// How many of `tries` rewards pay out, each with its own `percent` chance.
+int64_t LuckyOnes(int64_t tries, int percent) {
+    if (percent >= 100)
+        return tries;
+    thread_local std::mt19937 random{std::random_device{}()};
+    return std::binomial_distribution<int64_t>(tries, std::max(percent, 0) / 100.0)(random);
+}
 struct OnlineTime {
     uint64_t seenAt{}, earnedMs{};
     Vector3 at{};
@@ -349,7 +356,8 @@ void EconomyTick() {
                         entry.earnedMs += now - old->second.seenAt;
                     if (entry.earnedMs >= period) {
                         entry.earnedMs -= period;
-                        earned.push_back({player.characterId, timeAmount, "time",
+                        if (LuckyOnes(1, economyTimeChance))
+                            earned.push_back({player.characterId, timeAmount, "time",
                                           std::to_string(economyTimeMinutes.load()) + " minutes online"});
                     }
                 }
@@ -425,6 +433,9 @@ struct KillReader {
             if (starting || fresh <= 0)
                 continue;
             auto boss = IsBoss(row[1]);
+            fresh = LuckyOnes(fresh, boss ? economyBossChance : economyNpcChance); // already counted, so no second roll
+            if (fresh <= 0)
+                continue;
             auto pay = std::min<int64_t>((boss ? bossPay : npcPay) * fresh, economyMaxAmount);
             if (pay > 0)
                 found.push_back({std::stoll(row[2]), static_cast<int>(pay), boss ? "boss" : "npc",
@@ -509,6 +520,9 @@ const EconomySetting economySettings[] = {
     {"coinname", L"CoinName", L"Bronze Coins", 1, 0, "what it is called"},
     {"npckill", L"NpcKill", L"0", 0, 100000, "coins per NPC kill, 0 = none"},
     {"bosskill", L"BossKill", L"0", 0, 100000, "coins per boss kill, 0 = none"},
+    {"npcchance", L"NpcChance", L"100", 1, 100, "percent of NPC kills that pay, 100 = all"},
+    {"bosschance", L"BossChance", L"100", 1, 100, "percent of boss kills that pay, 100 = all"},
+    {"timechance", L"TimeChance", L"100", 1, 100, "percent of time payments that pay, 100 = all"},
     {"timeamount", L"TimeAmount", L"0", 0, 100000, "coins for time online, 0 = none"},
     {"timeminutes", L"TimeMinutes", L"5", 1, 1440, "minutes online between payments"},
     {"skipidle", L"TimeSkipIdle", L"false", 1, 0, "true: time only counts while they move"},
@@ -533,6 +547,9 @@ std::string ReadEconomySettings() {
     economyBossKill = SettingInt(L"Economy", L"BossKill", 0, 0, 100000);
     economyTimeAmount = SettingInt(L"Economy", L"TimeAmount", 0, 0, 100000);
     economyTimeMinutes = SettingInt(L"Economy", L"TimeMinutes", 5, 1, 1440);
+    economyNpcChance = SettingInt(L"Economy", L"NpcChance", 100, 1, 100);
+    economyBossChance = SettingInt(L"Economy", L"BossChance", 100, 1, 100);
+    economyTimeChance = SettingInt(L"Economy", L"TimeChance", 100, 1, 100);
     economyHistoryDays = SettingInt(L"Economy", L"HistoryDays", 30, 1, 3650);
     economySkipIdle = SettingBool(L"Economy", L"TimeSkipIdle", false);
     auto name = Utf8(SettingText(L"Economy", L"CoinName", L"Bronze Coins"));
@@ -549,9 +566,11 @@ std::string ReadEconomySettings() {
         return "off";
     if (economyAccount)
         return "closed (Currency isn't coins, and account needs the database DLL)";
-    return "on (item " + std::to_string(economyCoinItem) + ", NPC kill " + std::to_string(economyNpcKill) + ", boss kill " +
-           std::to_string(economyBossKill) + ", " + std::to_string(economyTimeAmount) + " per " +
-           std::to_string(economyTimeMinutes) + " minutes" + (economySkipIdle ? ", idle time skipped)" : ")");
+    auto chance = [](int percent) { return percent < 100 ? " at " + std::to_string(percent) + "%" : std::string(); };
+    return "on (item " + std::to_string(economyCoinItem) + ", NPC kill " + std::to_string(economyNpcKill) +
+           chance(economyNpcChance) + ", boss kill " + std::to_string(economyBossKill) + chance(economyBossChance) + ", " +
+           std::to_string(economyTimeAmount) + " per " + std::to_string(economyTimeMinutes) + " minutes" +
+           chance(economyTimeChance) + (economySkipIdle ? ", idle time skipped)" : ")");
 }
 
 // ---- cpsi shop, cpsi economy ----

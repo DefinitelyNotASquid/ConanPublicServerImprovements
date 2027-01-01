@@ -44,7 +44,8 @@ Off until you turn it on. Players earn coins and spend them in a shop you fill. 
 Coins by default, so they can be traded, stored and looted.
 
 - **Players type** `!shop` to see what's for sale, `!buy <key> [number]` to buy it and `!balance` to count their coins.
-- **Rewards:** coins per NPC kill, per boss kill (only the killer is paid) and for time online. All start at 0.
+- **Rewards:** coins per NPC kill, per boss kill (only the killer is paid) and for time online. All start at 0. Each can
+  have a chance of paying (`NpcChance`, `BossChance`, `TimeChance`, in percent), so farming isn't a sure thing.
 - **Set it up** on the Shop page of Conan RCON Admin, over RCON, or in the `[Economy]` section of the ini:
 
 ```
