@@ -1,7 +1,8 @@
 # Conan Public Server Improvements
 
 Fixes and optional server rules for Conan Exiles dedicated servers, in a single drop-in file (`winmm.dll`)
-with a settings file. There's no installer, service or website, and it makes no network connections.
+with a settings file. There's no installer, service or website, and it makes no network connections unless you
+connect your own database for account balances.
 
 **Supported game build:** Steam build **27518758** (December 2026). On any other build, the file does nothing
 and the server runs as normal. A new release is needed after each game update.
@@ -43,6 +44,7 @@ ConanAccountRescueFix files, which do a subset of the same thing. Remove those f
 Off until you turn it on. Players earn coins and spend them in a shop you fill. The coins are a real item, Bronze
 Coins by default, so they can be traded, stored and looted.
 
+- **Two kinds of money**, one at a time: coins (below), or a balance kept in a database (see Account balances).
 - **Players type** `!shop` to see what's for sale, `!buy <key> [number]` to buy it and `!balance` to count their coins.
 - **Rewards:** coins per NPC kill, per boss kill (only the killer is paid) and for time online. All start at 0. Each can
   have a chance of paying (`NpcChance`, `BossChance`, `TimeChance`, in percent), so farming isn't a sure thing.
@@ -57,10 +59,25 @@ cpsi economy set npckill 2
 cpsi economy set enabled true                   opens the shop; you can fill it before this
 cpsi economy give <player> <amount>
 cpsi economy history [player]
+cpsi economy wipe confirm                       after a full wipe: deletes balances and history
 ```
 
 The history keeps 30 days (`HistoryDays`). If a purchase can't be delivered in full, the coins go back. Coins that don't fit in a backpack wait until there's
-room. The shop and its history are kept in `ConanSandbox\Saved\ConanPublicServerImprovements.db`, apart from the
+room. ### Account balances
+
+With `Currency=account`, money is a balance on each character instead of an item, so it can't be looted, and players
+can give each other some with `!pay <player> <amount>`. Put `ConanEconomyDatabase.dll` (a separate download) next to
+`winmm.dll` and fill in `[Database]` in the ini. It works with SQLite, SQL Server, MySQL, MariaDB and Postgres, and
+needs no drivers.
+
+If the database can't be reached the shop pauses; rewards are kept and arrive when it's back. Purchases that were paid
+for but not delivered are given back.
+
+**After a full wipe**, run `cpsi economy wipe confirm`. The game hands out the same character IDs again, so new players
+would otherwise get the old balances. It deletes this server's balances (or coins still waiting) and history; items
+for sale stay.
+
+The shop and its history are kept in `ConanSandbox\Saved\ConanPublicServerImprovements.db`, apart from the
 game's own database.
 
 ## Check that it's working

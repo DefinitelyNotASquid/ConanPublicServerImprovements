@@ -79,6 +79,11 @@ public static unsafe class Exports
                     return Ok(new JsonObject());
                 case "refund":
                     return Ok(new JsonObject { ["refunded"] = bank.Refund(text("op"), number("character"), text("detail")) });
+                case "cancel":
+                    return Ok(new JsonObject { ["happened"] = bank.Cancel(text("op"), number("character"), text("detail")) });
+                case "wipe":
+                    bank.Wipe();
+                    return Ok(new JsonObject());
                 case "unfinished":
                     return Ok(new JsonObject { ["items"] = new JsonArray(bank.Unfinished().Select(item => (JsonNode)new JsonObject
                         { ["op"] = item.Op, ["character"] = item.Character, ["amount"] = item.Amount, ["detail"] = item.Detail }).ToArray()) });

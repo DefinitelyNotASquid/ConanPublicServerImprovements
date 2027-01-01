@@ -51,12 +51,25 @@ jobs:
             -p:SelfContained=true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -o out\app
           $version = (Get-Content VERSION -Raw).Trim()
           Compress-Archive out\app\* "out\ConanRconAdmin-$version-win-x64.zip"
+      - name: Build and test the economy database DLL
+        shell: pwsh
+        run: |
+          dotnet test database/ConanEconomyDatabase.Tests
+          .\database\build.ps1
+          $version = (Get-Content VERSION -Raw).Trim()
+          $stage = "out\database-package"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item out\ConanEconomyDatabase.dll, LICENSE $stage
+          $hash = (Get-FileHash out\ConanEconomyDatabase.dll -Algorithm SHA256).Hash.ToLower()
+          "$hash  ConanEconomyDatabase.dll" | Set-Content "$stage\SHA256SUMS.txt" -Encoding ascii
+          Compress-Archive "$stage\*" "out\ConanEconomyDatabase-$version.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: ConanPublicServerImprovements
           path: |
             out/ConanPublicServerImprovements-*.zip
             out/ConanRconAdmin-*.zip
+            out/ConanEconomyDatabase-*.zip
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -66,4 +79,5 @@ jobs:
           files: |
             out/ConanPublicServerImprovements-*.zip
             out/ConanRconAdmin-*.zip
+            out/ConanEconomyDatabase-*.zip
             out/package/SHA256SUMS.txt

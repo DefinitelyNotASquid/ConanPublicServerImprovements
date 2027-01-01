@@ -1,14 +1,14 @@
-// ---- Shop and economy (!shop, !buy, !balance; cpsi shop, cpsi economy) ----
+// ---- Shop and economy (!shop, !buy, !balance, !pay; cpsi shop, cpsi economy) ----
 // Included by Runtime.cpp. Off by default. One economy runs at a time: [Economy] Currency=coins pays and charges in a
-// real item (Bronze Coins) in the backpack; Currency=account needs the separate database DLL and never falls back to
-// coins. The items for sale, coins waiting for room and the history are kept in our own SQLite file, never the game's.
+// real item (Bronze Coins) in the backpack; Currency=account (Account.inl) keeps balances in a database and never falls
+// back to coins. The items for sale, coins waiting for room and the history are kept in our own SQLite file, never the game's.
 //
 // Threads: chat, RCON and payments run on the game thread. EconomyWorker reads the game's event log for kills and
 // writes our file, so neither the log query nor a slow disk holds the game up. Only an admin's shop edit is written
 // from the game thread, so its reply can say whether it was saved.
 int AddUntil(uintptr_t inventory, int templateId, int quantity); // with !opencaches
 constexpr int economyMaxAmount = 1000000; // most coins or items one payment or purchase may move
-std::atomic<bool> economyOn{false}, economyAccount{false}, economySkipIdle{false}, rconEconomyOn{false},
+std::atomic<bool> economyOn{false}, economyAccount{false}, bankInstalled{false}, economySkipIdle{false}, rconEconomyOn{false},
     settingsReadRequested{false};
 std::atomic<int> economyCoinItem{11020}, economyNpcKill{0}, economyBossKill{0}, economyTimeAmount{0},
     economyTimeMinutes{5}, economyHistoryDays{30}, economyNpcChance{100}, economyBossChance{100}, economyTimeChance{100};
@@ -38,8 +38,12 @@ bool economyLoaded = false;
 std::string economyLoadError;
 
 bool EconomyReady() {
-    return economyOn && !economyAccount;
+    return economyOn && (!economyAccount || bankInstalled);
 }
+std::filesystem::path BankDllPath() {
+    return logDirectory / L"ConanEconomyDatabase.dll";
+}
+void LoadBankQueues(SqliteDb &db);
 std::string CoinName() {
     std::lock_guard<std::mutex> lock(economyMutex);
     return economyCoinName;
@@ -77,7 +81,11 @@ void LoadEconomy() {
             "CREATE TABLE IF NOT EXISTS coins_waiting(character_id INTEGER PRIMARY KEY, coins INTEGER NOT NULL);"
             "CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, character_id INTEGER NOT NULL, "
             "kind TEXT NOT NULL, coins INTEGER NOT NULL, detail TEXT NOT NULL);"
-            "CREATE INDEX IF NOT EXISTS history_character ON history(character_id, id);");
+            "CREATE INDEX IF NOT EXISTS history_character ON history(character_id, id);"
+            "CREATE TABLE IF NOT EXISTS bank_credits(op TEXT PRIMARY KEY, character_id INTEGER NOT NULL, "
+            "amount INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL);"
+            "CREATE TABLE IF NOT EXISTS bank_settling(op TEXT PRIMARY KEY, character_id INTEGER NOT NULL, "
+            "action TEXT NOT NULL, detail TEXT NOT NULL);");
     db.Commit();
     std::map<std::string, ShopItem> items;
     for (auto &row : db.Rows("SELECT key, name, template_id, quantity, price, enabled FROM shop_items", {}))
@@ -86,6 +94,7 @@ void LoadEconomy() {
     std::map<int64_t, int64_t> waiting;
     for (auto &row : db.Rows("SELECT character_id, coins FROM coins_waiting WHERE coins > 0", {}))
         waiting[std::stoll(row[0])] = std::stoll(row[1]);
+    LoadBankQueues(db);
     shopItems = items;
     coinsWaiting = waiting;
     economyLoaded = true;
@@ -94,8 +103,8 @@ void LoadEconomy() {
 void NeedEconomy() {
     if (!economyOn)
         Fail("the economy is off (cpsi economy set enabled true turns it on)");
-    if (economyAccount)
-        Fail("Currency=account needs the database DLL, which isn't installed; use cpsi economy set currency coins");
+    if (!EconomyReady())
+        Fail("Currency=account needs ConanEconomyDatabase.dll next to winmm.dll; or use cpsi economy set currency coins");
     LoadEconomy();
 }
 
@@ -167,7 +176,7 @@ void CheckShopItem(const ShopItem &item) {
     // The dialog is rich text, where < starts a tag.
     if (item.name.empty() || item.name.find_first_of("<>") != std::string::npos)
         Fail("the name can't be empty or contain < or >");
-    if (item.templateId == economyCoinItem)
+    if (!economyAccount && item.templateId == economyCoinItem)
         Fail("the shop can't trade the item it uses as money");
 }
 void SaveShopItem(const ShopItem &item) {
@@ -186,8 +195,9 @@ std::string ItemText(const ShopItem &item) {
 ShopItem *OnSale(const std::string &key) {
     auto found = shopItems.find(Lower(key));
     // An item that has since become the money (economy set coinitem) can't be traded for itself.
-    return found == shopItems.end() || !found->second.on || found->second.templateId == economyCoinItem ? nullptr
-                                                                                                         : &found->second;
+    return found == shopItems.end() || !found->second.on || (!economyAccount && found->second.templateId == economyCoinItem)
+               ? nullptr
+               : &found->second;
 }
 int WholeNumber(const std::string &text) {
     int value = 0;
@@ -202,7 +212,7 @@ int Total(int64_t each, int times) {
     auto total = each * times;
     return total <= 0 || total > economyMaxAmount ? 0 : static_cast<int>(total);
 }
-std::string ShopPage(uintptr_t controller, uintptr_t character, int page) {
+std::string ShopPage(uintptr_t controller, const std::string &held, int page) {
     std::vector<const ShopItem *> listed;
     for (auto &[key, item] : shopItems)
         if (OnSale(key))
@@ -212,7 +222,7 @@ std::string ShopPage(uintptr_t controller, uintptr_t character, int page) {
     constexpr int pageSize = 12;
     int pages = (static_cast<int>(listed.size()) + pageSize - 1) / pageSize;
     page = std::clamp(page, 1, pages);
-    std::string text = "You have " + Money(CoinsHeld(character)) + " in your backpack.\n\n";
+    std::string text = held + "\n\n";
     for (size_t i = static_cast<size_t>(page - 1) * pageSize; i < listed.size() && i < static_cast<size_t>(page) * pageSize;
          ++i)
         text += listed[i]->key + ": " + ItemText(*listed[i]) + " - " + Money(listed[i]->price) + "\n";
@@ -221,6 +231,27 @@ std::string ShopPage(uintptr_t controller, uintptr_t character, int page) {
         text += "\nPage " + std::to_string(page) + " of " + std::to_string(pages) + ". !shop 2 shows page 2.";
     SendMessageBox(controller, "Shop", text);
     return {}; // the dialog is the reply
+}
+// Puts bought items in the backpack: all of them, or none.
+bool GiveGoods(uintptr_t character, uintptr_t inventory, int templateId, int quantity, std::string &problem) {
+    auto before = TemplateCount(inventory, templateId);
+    std::string error;
+    try {
+        AddUntil(inventory, templateId, quantity);
+    } catch (const std::exception &e) {
+        error = e.what();
+    }
+    auto arrived = TemplateCount(inventory, templateId) - before;
+    if (arrived != quantity) {
+        auto back = arrived > 0 ? RemoveItems(inventory, templateId, arrived) : 0;
+        problem = std::to_string(arrived) + " of " + std::to_string(quantity) + " arrived, " + std::to_string(back) + " taken back " + error;
+        return false;
+    }
+    try {
+        SendLootNotification(character, templateId, quantity);
+    } catch (...) {
+    }
+    return true;
 }
 std::string Buy(uintptr_t character, int64_t id, const ShopItem &item, int times) {
     auto price = Total(item.price, times), quantity = Total(item.quantity, times);
@@ -242,64 +273,66 @@ std::string Buy(uintptr_t character, int64_t id, const ShopItem &item, int times
         DeliverWaiting(character, id);
         return "Your coins couldn't be taken right now; nothing was bought.";
     }
-    auto before = TemplateCount(inventory, item.templateId);
     std::string problem;
-    try {
-        AddUntil(inventory, item.templateId, quantity);
-    } catch (const std::exception &e) {
-        problem = e.what();
-    }
-    auto arrived = TemplateCount(inventory, item.templateId) - before;
-    if (arrived != quantity) {
-        auto back = arrived > 0 ? RemoveItems(inventory, item.templateId, arrived) : 0;
+    if (!GiveGoods(character, inventory, item.templateId, quantity, problem)) {
         Owe(id, price);
         DeliverWaiting(character, id);
-        History(id, "refund", price, item.key + ": " + std::to_string(arrived) + " of " + std::to_string(quantity) +
-                                         " arrived, " + std::to_string(back) + " taken back " + problem);
-        LogRuntime("Economy: refunded " + std::to_string(id) + " for " + item.key + " (" + std::to_string(arrived) + "/" +
-                   std::to_string(quantity) + " arrived, " + std::to_string(back) + " taken back) " + problem);
+        History(id, "refund", price, item.key + ": " + problem);
+        LogRuntime("Economy: refunded " + std::to_string(id) + " for " + item.key + ": " + problem);
         return "Your items couldn't be delivered, so you've been refunded.";
     }
     History(id, "buy", -price, std::to_string(quantity) + " x " + item.name + " (" + item.key + ")");
     ++economyBought;
-    try {
-        SendLootNotification(character, item.templateId, quantity);
-    } catch (...) {
-    }
     return "Bought " + std::to_string(quantity) + " " + item.name + " for " + Money(price) + ". You have " +
            std::to_string(held - price) + " left.";
 }
 bool IsEconomyChat(const std::string &command) {
-    return command == "shop" || command == "buy" || command == "balance";
+    return command == "shop" || command == "buy" || command == "balance" || command == "pay";
 }
+// The item and number of lots in "buy <key> [times]". Throws a ChatReply when they aren't right.
+struct ChatReply {
+    std::string text;
+};
+const ShopItem *ItemToBuy(const std::vector<std::string> &words, int &times) {
+    if (words.size() < 2 || words.size() > 3)
+        throw ChatReply{"Type !buy and an item's key from !shop, for example !buy iron 2."};
+    auto item = OnSale(words[1]);
+    if (!item)
+        throw ChatReply{"There's no '" + words[1] + "' in the shop. !shop lists what there is."};
+    times = words.size() > 2 ? WholeNumber(words[2]) : 1;
+    if (times < 1)
+        throw ChatReply{"The number must be a whole number, 1 or more."};
+    return item;
+}
+#include "Account.inl"
 // One player command. An empty reply means the dialog answered.
-std::string EconomyChat(uintptr_t controller, uintptr_t character, int64_t id, const std::string &line) {
+std::string EconomyChat(uintptr_t controller, uintptr_t character, int64_t id, const std::string &line) try {
     if (!EconomyReady())
         return "The shop is closed.";
     LoadEconomy();
     if (CharacterState(character) == "Dead")
         return "Spawn your character first, then try again.";
     auto words = SplitWords(line);
+    if (economyAccount)
+        return AccountChat(id, character, words, line);
+    if (words[0] == "pay")
+        return "!pay is for account balances. Coins are an item here: hand them over in game.";
     if (words[0] == "shop")
-        return ShopPage(controller, character, words.size() > 1 ? WholeNumber(words[1]) : 1);
+        return ShopPage(controller, "You have " + Money(CoinsHeld(character)) + " in your backpack.", words.size() > 1 ? WholeNumber(words[1]) : 1);
     if (words[0] == "balance") {
         auto waiting = coinsWaiting.count(id) ? coinsWaiting[id] : 0;
         return "You have " + Money(CoinsHeld(character)) + " in your backpack" +
                (waiting ? ", and " + std::to_string(waiting) + " waiting until it has room." : ".");
     }
-    if (words.size() < 2 || words.size() > 3)
-        return "Type !buy and an item's key from !shop, for example !buy iron 2.";
-    auto item = OnSale(words[1]);
-    if (!item)
-        return "There's no '" + words[1] + "' in the shop. !shop lists what there is.";
-    auto times = words.size() > 2 ? WholeNumber(words[2]) : 1;
-    if (times < 1)
-        return "The number must be a whole number, 1 or more.";
+    int times = 0;
+    auto item = ItemToBuy(words, times);
     return Buy(character, id, *item, times);
+} catch (const ChatReply &reply) {
+    return reply.text;
 }
 std::string EconomyHelp() {
     return EconomyReady() ? " !shop lists what's for sale, !buy buys it, !balance counts your " + CoinName() +
-                                "."
+                                (economyAccount ? ", !pay gives some to another player." : ".")
                           : std::string();
 }
 
@@ -366,11 +399,14 @@ void EconomyTick() {
             onlineTime.swap(still);
         }
         for (auto &earning : earned) {
-            Owe(earning.character, earning.amount);
+            if (economyAccount)
+                AddCredit(earning.character, earning.amount, earning.kind, earning.detail);
+            else
+                Owe(earning.character, earning.amount);
             History(earning.character, earning.kind, earning.amount, earning.detail);
             economyPaid += static_cast<uint64_t>(earning.amount);
         }
-        if (coinsWaiting.empty())
+        if (coinsWaiting.empty() || economyAccount)
             return;
         for (auto &player : OnlinePlayers()) {
             if (!player.character || !coinsWaiting.count(player.characterId))
@@ -515,7 +551,7 @@ struct EconomySetting {
 };
 const EconomySetting economySettings[] = {
     {"enabled", L"Enabled", L"false", 1, 0, "true or false"},
-    {"currency", L"Currency", L"coins", 1, 0, "coins, or account (needs the database DLL)"},
+    {"currency", L"Currency", L"coins", 1, 0, "coins, or account (needs ConanEconomyDatabase.dll)"},
     {"coinitem", L"CoinItem", L"11020", 1, INT32_MAX, "item ID used as money"},
     {"coinname", L"CoinName", L"Bronze Coins", 1, 0, "what it is called"},
     {"npckill", L"NpcKill", L"0", 0, 100000, "coins per NPC kill, 0 = none"},
@@ -561,13 +597,14 @@ std::string ReadEconomySettings() {
         economyBossNames = NameParts(Utf8(SettingText(L"Economy", L"BossNames", L"Boss,boss,King,Dragon")));
         economyNotBossNames = NameParts(Utf8(SettingText(L"Economy", L"NotBossNames", L"Illusion,Hatchling")));
     }
+    bankInstalled = GetFileAttributesW(BankDllPath().c_str()) != INVALID_FILE_ATTRIBUTES;
     economyOn = SettingBool(L"Economy", L"Enabled", false);
     if (!economyOn)
         return "off";
-    if (economyAccount)
-        return "closed (Currency isn't coins, and account needs the database DLL)";
+    if (!EconomyReady())
+        return "closed (Currency isn't coins, and account needs ConanEconomyDatabase.dll next to winmm.dll)";
     auto chance = [](int percent) { return percent < 100 ? " at " + std::to_string(percent) + "%" : std::string(); };
-    return "on (item " + std::to_string(economyCoinItem) + ", NPC kill " + std::to_string(economyNpcKill) +
+    return "on (" + (economyAccount ? "account balances" : "item " + std::to_string(economyCoinItem)) + ", NPC kill " + std::to_string(economyNpcKill) +
            chance(economyNpcChance) + ", boss kill " + std::to_string(economyBossKill) + chance(economyBossChance) + ", " +
            std::to_string(economyTimeAmount) + " per " + std::to_string(economyTimeMinutes) + " minutes" +
            chance(economyTimeChance) + (economySkipIdle ? ", idle time skipped)" : ")");
@@ -601,7 +638,7 @@ std::string CmdShop(const std::vector<std::string> &words) {
             text += "\n" + ShopLine(item);
         }
         if (cpsiData)
-            *cpsiData = {{"open", EconomyReady()}, {"currency", CoinName()}, {"items", list}};
+            *cpsiData = {{"open", EconomyReady() && (!economyAccount || bankUp)}, {"currency", CoinName()}, {"items", list}};
         return shopItems.empty() ? "Nothing is for sale yet (cpsi shop add)." + closed : text;
     }
     NeedEconomyGroup();
@@ -679,9 +716,9 @@ std::string SetEconomy(const std::vector<std::string> &words) {
             Fail(name + " must be true or false");
     } else if (name == "currency") {
         value = Lower(value);
-        if (value == "account")
-            Fail("the account balance needs the database DLL, which isn't installed; nothing was changed");
-        if (value != "coins")
+        if (value == "account" && GetFileAttributesW(BankDllPath().c_str()) == INVALID_FILE_ATTRIBUTES)
+            Fail("account balances need ConanEconomyDatabase.dll next to winmm.dll, and it isn't there; nothing was changed");
+        if (value != "coins" && value != "account")
             Fail("currency must be coins or account");
     } else if (name == "coinname" && value.find_first_of("<>") != std::string::npos)
         Fail("the name can't contain < or >");
@@ -700,10 +737,23 @@ std::string SetEconomy(const std::vector<std::string> &words) {
 std::string CmdEconomy(const std::vector<std::string> &words) {
     auto action = words.size() > 1 ? Lower(words[1]) : std::string("status");
     if (action == "status") {
-        std::string state = !economyOn ? "off" : economyAccount ? "closed: account needs the database DLL" : "on";
+        std::string database;
+        size_t unsent = 0;
+        {
+            std::lock_guard<std::mutex> lock(bankMutex);
+            database = !bankInstalled ? "ConanEconomyDatabase.dll isn't installed" : bankDetail;
+            unsent = bankCredits.size();
+        }
+        std::string state = !economyOn                   ? "off"
+                            : !economyAccount            ? "on"
+                            : !bankInstalled             ? "closed: account needs ConanEconomyDatabase.dll"
+                            : !bankUp                    ? "paused: the database is " + database
+                                                         : "on";
         Json values = Json::object();
         std::string text = "Economy " + state + ". " + std::to_string(economyPaid) + " coins earned, " +
                            std::to_string(economyBought) + " purchases, " + std::to_string(economyErrors) + " errors since the server started.";
+        if (economyAccount)
+            text += "\nDatabase: " + database + (unsent ? "; " + std::to_string(unsent) + " payments waiting to be sent" : "") + ".";
         for (auto &setting : economySettings) {
             auto value = Utf8(SettingText(L"Economy", setting.key, setting.fallback));
             values[setting.name] = value;
@@ -711,6 +761,7 @@ std::string CmdEconomy(const std::vector<std::string> &words) {
         }
         if (cpsiData)
             *cpsiData = {{"state", state}, {"settings", values}, {"paid", economyPaid.load()},
+                         {"database", {{"installed", bankInstalled.load()}, {"up", bankUp.load()}, {"detail", database}, {"unsent", unsent}}},
                          {"bought", economyBought.load()}, {"errors", economyErrors.load()}};
         return text;
     }
@@ -726,6 +777,12 @@ std::string CmdEconomy(const std::vector<std::string> &words) {
         auto amount = PositiveInt(words[3], "the amount", economyMaxAmount);
         if (!player.characterId)
             Fail("their character ID isn't known yet");
+        if (economyAccount) {
+            AddCredit(player.characterId, amount, "admin", "given over RCON");
+            History(player.characterId, "admin", amount, "given over RCON");
+            LogRuntime("RCON: gave " + Who(player) + " " + Money(amount));
+            return "Gave " + Who(player) + " " + Money(amount) + (bankUp ? "." : "; it arrives when the database is back.");
+        }
         Owe(player.characterId, amount);
         History(player.characterId, "admin", amount, "given over RCON");
         auto arrived = CharacterState(player.character) == "Dead" ? 0 : DeliverWaiting(player.character, player.characterId);
@@ -737,11 +794,52 @@ std::string CmdEconomy(const std::vector<std::string> &words) {
         NeedEconomy();
         Need(words, 3, "economy balance <player>");
         auto player = FindPlayer(words[2]);
+        if (economyAccount) {
+            auto known = bankBalances.find(player.characterId);
+            if (known == bankBalances.end() || GetTickCount64() - known->second.atMs > 10000) {
+                BankTask task;
+                task.kind = "read";
+                task.character = player.characterId;
+                AddTask(task);
+                Fail(bankUp ? "reading it from the database; ask again in a second" : "the database isn't answering");
+            }
+            if (cpsiData)
+                *cpsiData = {{"characterId", std::to_string(player.characterId)}, {"held", known->second.balance}, {"waiting", 0}};
+            return Who(player) + " has " + Money(known->second.balance) + ".";
+        }
         auto held = CoinsHeld(player.character);
         auto waiting = coinsWaiting.count(player.characterId) ? coinsWaiting[player.characterId] : 0;
         if (cpsiData)
             *cpsiData = {{"characterId", std::to_string(player.characterId)}, {"held", held}, {"waiting", waiting}};
         return Who(player) + " has " + Money(held) + " in their backpack and " + std::to_string(waiting) + " waiting.";
+    }
+    if (action == "wipe") {
+        NeedEconomyGroup();
+        LoadEconomy();
+        if (words.size() != 3 || Lower(words[2]) != "confirm")
+            Fail("this deletes every player's " + CoinName() + (economyAccount ? " balance" : " still waiting for them") +
+                 " and the history on this server, for after a full wipe. Items for sale stay. To do it: cpsi economy wipe confirm");
+        coinsWaiting.clear();
+        toldWaiting.clear();
+        onlineTime.clear();
+        bankBalances.clear();
+        {
+            std::lock_guard<std::mutex> lock(economyMutex);
+            economyEarnings.clear();
+        }
+        for (auto table : {"coins_waiting", "history", "bank_credits", "bank_settling"})
+            QueueWrite(std::string("DELETE FROM ") + table, {});
+        {
+            std::lock_guard<std::mutex> lock(bankMutex);
+            bankCredits.clear();
+            bankSettles.clear();
+        }
+        if (economyAccount)
+            Settle({"wipe", 0, "wipe", "", {}});
+        LogRuntime("RCON: economy wiped");
+        return !economyAccount ? "Deleted the waiting coins and the history. Coins players already hold are theirs."
+               : bankUp        ? "Deleting every balance and the history now."
+                               : "The database isn't answering; every balance is deleted as soon as it's back, before anyone can spend.";
     }
     if (action == "history") {
         LoadEconomy();
@@ -764,5 +862,5 @@ std::string CmdEconomy(const std::vector<std::string> &words) {
             *cpsiData = {{"entries", list}};
         return text;
     }
-    Fail("use economy, or economy set, give, balance or history");
+    Fail("use economy, or economy set, give, balance, history or wipe");
 }

@@ -173,6 +173,17 @@ public sealed class Bank
         return price;
     });
 
+    /// <summary>
+    /// For a transfer whose answer never came: stops it from happening later. True when it already had.
+    /// </summary>
+    public bool Cancel(string op, long character, string detail) => Work(work =>
+        !work.AddEntry(op, character, "cancelled", 0, detail, Cancelled) && work.State(op, character) != Cancelled);
+
+    /// <summary>Deletes this game server's balances and history, for after its world was wiped.</summary>
+    public void Wipe() => Work(work =>
+        work.Run("DELETE FROM cpsi_economy_entries WHERE server_id = @server") +
+        work.Run("DELETE FROM cpsi_economy_balances WHERE server_id = @server"));
+
     /// <summary>Purchases that were paid for but never finished or refunded, for example because the server stopped.</summary>
     public IReadOnlyList<Purchase> Unfinished() => Work(work => work.Read(
         "SELECT op_id, character_id, amount, detail FROM cpsi_economy_entries WHERE server_id = @server AND state = 1 ORDER BY at_ms",

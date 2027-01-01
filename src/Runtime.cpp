@@ -17,6 +17,7 @@
 #include <sddl.h>
 #include <set>
 #include <sstream>
+#include <condition_variable>
 #include <stdexcept>
 #include <thread>
 #include <cmath>
@@ -5505,7 +5506,7 @@ const char *cpsiHelp = "cpsi commands:\n"
                        "Economy: shop [list] | shop add <key> <item id> <quantity> <price> <name> | "
                        "shop set <key> name|item|quantity|price|onsale <value> | shop remove <key> | "
                        "economy | economy set <setting> <value> | economy give <player> <amount> | "
-                       "economy balance <player> | economy history [player]\n"
+                       "economy balance <player> | economy history [player] | economy wipe confirm\n"
                        "<player> is a character ID or a name, typed as it is (spaces included). Groups are turned on "
                        "in the [RconCommands] section of ConanPublicServerImprovements.ini.";
 // Runs one cpsi command line (without the leading "cpsi"). Changes are logged. `failed` is set when the command
@@ -6192,7 +6193,7 @@ const ChatCommandInfo chatCommandTable[] = {
     {"transmog-gloves", 5, &chatTransmogOn, 5000}, {"transmog-leggings", 6, &chatTransmogOn, 5000},
     {"transmog-boots", 7, &chatTransmogOn, 5000}, {"opencaches", 0, &chatOpenCachesOn, 10000},
     {"shop", 0, &economyOn, 1000}, {"buy", 0, &economyOn, 1000},
-    {"balance", 0, &economyOn, 1000}};
+    {"balance", 0, &economyOn, 1000}, {"pay", 0, &economyOn, 1000}};
 const ChatCommandInfo *ChatCommand(const std::string &message, std::string &line) {
     auto text = message;
     while (!text.empty() && isspace(static_cast<unsigned char>(text.back())))
@@ -6280,7 +6281,7 @@ void ChatCommandsTick() {
             ++chatCommandsRun;
             if (!reply.empty())
                 SendChat(controller, "Global", "Server", reply);
-            if (pending.command != "help" && pending.command != "shop" && pending.command != "balance")
+            if (!reply.empty() && pending.command != "help" && pending.command != "shop" && pending.command != "balance")
                 LogRuntime("Chat command !" + pending.command + " from " + who + ": " + reply);
         } catch (const std::exception &e) {
             ++chatCommandErrors;
@@ -6300,6 +6301,7 @@ void Drain() {
         StartupBuildingCheckTick();
         RconCommandsTick();
         EconomyTick();
+        AccountTick();
         if (!pendingCorpses.empty())
             ClaimCorpseTick();
         WorldEventsTick();
@@ -6606,6 +6608,7 @@ void StartRuntime(const EngineAnchors &anchors, const std::filesystem::path &dir
         }
         ReadWorldEventsSettings();
         std::thread(EconomyWorker).detach();
+        std::thread(BankWorker).detach();
         std::thread([] {
             for (uint64_t tick = 0;; ++tick) {
                 Sleep(250);

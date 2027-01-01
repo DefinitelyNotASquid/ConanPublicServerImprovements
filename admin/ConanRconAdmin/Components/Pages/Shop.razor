@@ -80,6 +80,18 @@
                 <AdminCard Class="adm-span-5" Title="Economy" Icon="@Icons.Material.Filled.Paid">
                     <div class="adm-stack">
                         <MudSwitch T="bool" @bind-Value="_enabled" Color="Color.Primary" Label="Shop and rewards on" Disabled="@Locked" />
+                        @if (_shop.Database is { } database)
+                        {
+                            <MudSelect T="string" @bind-Value="_currency" Label="Money" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(Locked || (!database.Installed && _currency == "coins"))"
+                                       HelperText="@(database.Installed ? "An item can be looted. An account balance can't, and players can !pay each other." : "Account balances need ConanEconomyDatabase.dll on the server.")">
+                                <MudSelectItem T="string" Value="@("coins")">An item in the backpack</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("account")">Account balance</MudSelectItem>
+                            </MudSelect>
+                            @if (_shop.Setting("currency") == "account")
+                            {
+                                <span class="adm-small">Database: @database.Detail@(database.Unsent > 0 ? $"; {database.Unsent:#,0} payments waiting to be sent" : "")</span>
+                            }
+                        }
                         <div class="adm-row">
                             <MudNumericField T="int" @bind-Value="_npc" Label="Coins per NPC kill (0 = none)" Min="0" Max="100000" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@Locked" />
                             <MudNumericField T="int" @bind-Value="_npcChance" Label="Chance to pay (%)" Min="1" Max="100" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(Locked || !_shop.Settings.ContainsKey("npcchance"))" Style="max-width: 130px" />
@@ -140,6 +152,7 @@
     private int _quantity = 1, _price = 1;
 
     private bool _enabled, _skipIdle;
+    private string _currency = "coins";
     private int _npc, _boss, _time, _minutes = 5, _npcChance = 100, _bossChance = 100, _timeChance = 100;
 
     private bool Locked => _busy || State.Admin?.DllGroup("Economy") != true;
@@ -182,6 +195,7 @@
             _history = history;
             _enabled = shop.Setting("enabled").Equals("true", StringComparison.OrdinalIgnoreCase);
             _skipIdle = shop.Setting("skipidle").Equals("true", StringComparison.OrdinalIgnoreCase);
+            _currency = shop.Setting("currency") == "account" ? "account" : "coins";
             _npc = Number(shop, "npckill");
             _boss = Number(shop, "bosskill");
             _time = Number(shop, "timeamount");
@@ -264,7 +278,7 @@
             return [];
         return new (string Name, string Value)[]
         {
-            ("npcchance", $"{_npcChance}"), ("bosschance", $"{_bossChance}"), ("timechance", $"{_timeChance}"),
+            ("currency", _currency), ("npcchance", $"{_npcChance}"), ("bosschance", $"{_bossChance}"), ("timechance", $"{_timeChance}"),
             ("npckill", $"{_npc}"), ("bosskill", $"{_boss}"), ("timeamount", $"{_time}"), ("timeminutes", $"{_minutes}"),
             ("skipidle", _skipIdle ? "true" : "false"), ("enabled", _enabled ? "true" : "false") // last, so it opens with the new amounts
         }.Where(change => _shop.Settings.ContainsKey(change.Name) && !change.Value.Equals(_shop.Setting(change.Name), StringComparison.OrdinalIgnoreCase));
@@ -281,7 +295,7 @@
 
     private static string Kind(string kind) => kind switch
     {
-        "npc" => "NPC kill", "boss" => "Boss kill", "time" => "Time online", "buy" => "Bought", "refund" => "Refund", "admin" => "Admin", _ => kind
+        "npc" => "NPC kill", "boss" => "Boss kill", "time" => "Time online", "buy" => "Bought", "refund" => "Refund", "pay" => "Paid", "paid" => "Received", "admin" => "Admin", _ => kind
     };
 
     private static string LocalTime(string utc) =>

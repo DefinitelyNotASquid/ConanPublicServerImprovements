@@ -101,6 +101,33 @@ public abstract class BankTests(string kind)
     });
 
     [Fact]
+    public void A_cancelled_transfer_never_happens_and_a_done_one_is_reported() => Run((bank, _) =>
+    {
+        bank.Pay([Pay(Op(), 1, 10)]);
+        bank.Transfer("done", 1, 2, 4, "", "");
+        Assert.True(bank.Cancel("done", 1, "no answer"));
+        Assert.False(bank.Cancel("never", 1, "no answer"));
+        Assert.False(bank.Cancel("never", 1, "no answer"));
+        bank.Transfer("never", 1, 2, 4, "", ""); // the late copy
+        Assert.Equal(6, bank.Balance(1));
+        Assert.Equal(4, bank.Balance(2));
+    });
+
+    [Fact]
+    public void Wiping_clears_only_this_server() => Run((bank, settings) =>
+    {
+        var other = new Bank(settings with { Server = settings.Server[..20] });
+        bank.Pay([Pay(Op(), 1, 10)]);
+        other.Pay([Pay(Op(), 1, 7)]);
+        bank.Buy(Op(), 1, 3, "open");
+        bank.Wipe();
+        Assert.Equal(0, bank.Balance(1));
+        Assert.Empty(bank.History(0));
+        Assert.Empty(bank.Unfinished());
+        Assert.Equal(7, other.Balance(1));
+    });
+
+    [Fact]
     public void Races_neither_make_nor_lose_money() => Run((bank, settings) =>
     {
         bank.Pay([Pay(Op(), 1, 50), Pay(Op(), 2, 50), Pay(Op(), 3, 50)]);
