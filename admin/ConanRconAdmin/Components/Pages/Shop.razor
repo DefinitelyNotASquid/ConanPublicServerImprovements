@@ -1,0 +1,277 @@
+@page "/shop"
+@implements IDisposable
+@inject AppState State
+@inject IDialogService Dialogs
+
+<div class="adm-page">
+    <AdminPageHeader Title="Shop" Description="What players can buy with !shop and !buy, and how they earn the coins to pay for it.">
+        <Actions><MudIconButton Icon="@Icons.Material.Filled.Refresh" OnClick="LoadAsync" aria-label="Refresh" /></Actions>
+    </AdminPageHeader>
+    <NeedServer>
+        @if (State.Admin is { HasDll: false })
+        {
+            <AdminEmpty Icon="@Icons.Material.Outlined.Storefront" Title="The shop needs the DLL" Text="This server doesn't have the ConanPublicServerImprovements DLL." />
+        }
+        else if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense>@_error</MudAlert>
+        }
+        else if (_shop is null)
+        {
+            <MudProgressLinear Indeterminate Color="Color.Primary" />
+        }
+        else
+        {
+            <DllNote Group="Economy" />
+            @if (!_shop.Open)
+            {
+                <MudAlert Severity="Severity.Warning" Dense Variant="Variant.Outlined" Class="mb-3">
+                    The shop is @(_shop.State). Players can't use it yet, but you can fill it first.
+                </MudAlert>
+            }
+            <div class="adm-grid">
+                <AdminCard Class="adm-span-7" Title="@($"For sale ({_shop.Items.Count})")" Icon="@Icons.Material.Filled.Storefront" Flush>
+                    @if (_shop.Items.Count == 0)
+                    {
+                        <AdminEmpty Icon="@Icons.Material.Outlined.Storefront" Title="Nothing is for sale yet" Text="Add the first item on the right." />
+                    }
+                    else
+                    {
+                        <MudSimpleTable Dense Hover Class="adm-table" Elevation="0">
+                            <thead><tr><th>Item</th><th>Players type</th><th style="text-align: right">Quantity</th><th style="text-align: right">Price</th><th>On sale</th><th></th></tr></thead>
+                            <tbody>
+                            @foreach (var item in _shop.Items)
+                            {
+                                <tr @key="item.Key">
+                                    <td><span class="app-item"><img class="app-item-icon" src="@ItemCatalog.IconUrl(item.TemplateId)" alt="" loading="lazy" />@item.Name <span class="adm-muted adm-mono">@item.TemplateId</span></span></td>
+                                    <td class="adm-mono">!buy @item.Key</td>
+                                    <td style="text-align: right">@item.Quantity.ToString("#,0")</td>
+                                    <td style="text-align: right">@item.Price.ToString("#,0")</td>
+                                    <td><MudSwitch T="bool" Value="item.OnSale" ValueChanged="on => SetAsync(item, on)" Color="Color.Primary" Size="Size.Small" Disabled="@Locked" aria-label="@($"{item.Name} on sale")" /></td>
+                                    <td style="text-align: right; white-space: nowrap">
+                                        <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" OnClick="() => Edit(item)" Disabled="@Locked" aria-label="@($"Edit {item.Name}")" />
+                                        <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" OnClick="() => RemoveAsync(item)" Disabled="@Locked" aria-label="@($"Remove {item.Name}")" />
+                                    </td>
+                                </tr>
+                            }
+                            </tbody>
+                        </MudSimpleTable>
+                    }
+                </AdminCard>
+                <AdminCard Class="adm-span-5" Title="@(_editing is null ? "Add an item" : $"Edit {_editing.Name}")" Icon="@Icons.Material.Filled.AddShoppingCart">
+                    <div class="adm-stack">
+                        <MudAutocomplete T="ItemInfo" Value="_item" ValueChanged="PickItem" SearchFunc="SearchItems" ToStringFunc="@(i => i is null ? "" : $"{i.Name} ({i.Id})")"
+                                         Label="Item (name or ID)" Variant="Variant.Outlined" Margin="Margin.Dense" MaxItems="50" ResetValueOnEmptyText>
+                            <ItemTemplate Context="option"><span class="app-item"><img class="app-item-icon" src="@option.IconUrl" alt="" loading="lazy" />@option.Name <span class="adm-muted adm-mono">@option.Id</span></span></ItemTemplate>
+                        </MudAutocomplete>
+                        <MudTextField @bind-Value="_name" Label="Name in the shop" MaxLength="64" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        <MudTextField @bind-Value="_key" Label="Key players type" MaxLength="32" Disabled="_editing is not null" Variant="Variant.Outlined" Margin="Margin.Dense" HelperText="Letters, digits, - and _, for example iron." />
+                        <div class="adm-row">
+                            <MudNumericField T="int" @bind-Value="_quantity" Label="Quantity" Min="1" Max="100000" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            <MudNumericField T="int" @bind-Value="_price" Label="@($"Price ({_shop.Currency})")" Min="1" Max="1000000" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        </div>
+                        <div class="adm-actions">
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="@(Locked || _item is null || string.IsNullOrWhiteSpace(_name) || string.IsNullOrWhiteSpace(_key))">@(_editing is null ? "Add" : "Save")</MudButton>
+                            @if (_editing is not null) { <MudButton Variant="Variant.Text" OnClick="ClearForm">Cancel</MudButton> }
+                        </div>
+                        <ResultLine Result="_result" />
+                    </div>
+                </AdminCard>
+                <AdminCard Class="adm-span-5" Title="Economy" Icon="@Icons.Material.Filled.Paid">
+                    <div class="adm-stack">
+                        <MudSwitch T="bool" @bind-Value="_enabled" Color="Color.Primary" Label="Shop and rewards on" Disabled="@Locked" />
+                        <MudNumericField T="int" @bind-Value="_npc" Label="Coins per NPC kill (0 = none)" Min="0" Max="100000" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@Locked" />
+                        <MudNumericField T="int" @bind-Value="_boss" Label="Coins per boss kill (0 = none)" Min="0" Max="100000" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@Locked" HelperText="Only the player who kills it is paid." />
+                        <div class="adm-row">
+                            <MudNumericField T="int" @bind-Value="_time" Label="Coins for time online" Min="0" Max="100000" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@Locked" />
+                            <MudNumericField T="int" @bind-Value="_minutes" Label="Every (minutes)" Min="1" Max="1440" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@Locked" />
+                        </div>
+                        <MudSwitch T="bool" @bind-Value="_skipIdle" Color="Color.Primary" Label="Only count time spent moving" Disabled="@Locked" />
+                        <div class="adm-actions"><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveSettingsAsync" Disabled="@(Locked || !Changes().Any())">Save</MudButton></div>
+                        <ResultLine Result="_settingsResult" />
+                    </div>
+                </AdminCard>
+                <AdminCard Class="adm-span-7" Title="Latest payments and purchases" Icon="@Icons.Material.Filled.ReceiptLong" Flush>
+                    @if (_history.Count == 0)
+                    {
+                        <AdminEmpty Title="Nothing yet" />
+                    }
+                    else
+                    {
+                        <MudSimpleTable Dense Hover Class="adm-table" Elevation="0">
+                            <thead><tr><th>Time</th><th>Character</th><th>What</th><th style="text-align: right">Coins</th></tr></thead>
+                            <tbody>
+                            @foreach (var entry in _history)
+                            {
+                                <tr>
+                                    <td>@LocalTime(entry.At)</td>
+                                    <td>@(State.Players.FirstOrDefault(p => p.CharacterId == entry.CharacterId)?.CharName ?? $"#{entry.CharacterId}")</td>
+                                    <td>@Kind(entry.Kind): @entry.Detail</td>
+                                    <td style="text-align: right">@entry.Coins.ToString("+#,0;-#,0;0")</td>
+                                </tr>
+                            }
+                            </tbody>
+                        </MudSimpleTable>
+                    }
+                </AdminCard>
+            </div>
+        }
+    </NeedServer>
+</div>
+
+@code {
+    private ShopState? _shop;
+    private IReadOnlyList<EconomyEntry> _history = [];
+    private string? _error;
+    private bool _busy;
+    private ServerAdmin? _loadedFor;
+    private ActionResult? _result, _settingsResult;
+
+    private ShopEntry? _editing;
+    private ItemInfo? _item;
+    private string _name = "", _key = "";
+    private int _quantity = 1, _price = 1;
+
+    private bool _enabled, _skipIdle;
+    private int _npc, _boss, _time, _minutes = 5;
+
+    private bool Locked => _busy || State.Admin?.DllGroup("Economy") != true;
+
+    protected override Task OnInitializedAsync()
+    {
+        State.Changed += OnChanged;
+        return LoadAsync();
+    }
+
+    // Another server was picked, or this one has only just connected: load that server's shop.
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        if (!ReferenceEquals(State.Admin, _loadedFor) || (_shop is null && _error is null && State.Admin?.HasDll == true && !_busy))
+        {
+            ClearForm();
+            _result = _settingsResult = null;
+            await LoadAsync();
+        }
+        StateHasChanged();
+    });
+
+    public void Dispose() => State.Changed -= OnChanged;
+
+    private async Task LoadAsync()
+    {
+        var admin = _loadedFor = State.Admin;
+        _shop = null;
+        _error = null;
+        if (admin is not { HasDll: true })
+            return;
+        _busy = true;
+        try
+        {
+            var shop = await admin.ShopAsync();
+            var history = await admin.EconomyHistoryAsync();
+            if (!ReferenceEquals(admin, State.Admin))
+                return; // the server was switched while this one answered
+            _shop = shop;
+            _history = history;
+            _enabled = shop.Setting("enabled").Equals("true", StringComparison.OrdinalIgnoreCase);
+            _skipIdle = shop.Setting("skipidle").Equals("true", StringComparison.OrdinalIgnoreCase);
+            _npc = Number(shop, "npckill");
+            _boss = Number(shop, "bosskill");
+            _time = Number(shop, "timeamount");
+            _minutes = Math.Max(1, Number(shop, "timeminutes"));
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private static int Number(ShopState shop, string name) => int.TryParse(shop.Setting(name), out var value) ? value : 0;
+
+    private Task<IEnumerable<ItemInfo>> SearchItems(string? text, CancellationToken ct) =>
+        Task.FromResult(long.TryParse(text, out var id) && ItemCatalog.Find(id) is null && id is > 0 and <= int.MaxValue
+            ? [new ItemInfo(id, $"Item {id}", "")] // an item from a mod
+            : ItemCatalog.Search(text ?? ""));
+
+    private void PickItem(ItemInfo? item)
+    {
+        _item = item;
+        if (item is null || _editing is not null)
+            return;
+        _name = item.Name;
+        _key = string.Join('-', new string(item.Name.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : ' ').ToArray())
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        if (_key.Length > 32)
+            _key = _key[..32].TrimEnd('-');
+    }
+
+    private void Edit(ShopEntry item)
+    {
+        _editing = item;
+        _item = ItemCatalog.Find(item.TemplateId) ?? new ItemInfo(item.TemplateId, item.Name, "");
+        (_name, _key, _quantity, _price) = (item.Name, item.Key, item.Quantity, (int)item.Price);
+        _result = null;
+    }
+
+    private void ClearForm()
+    {
+        _editing = null;
+        _item = null;
+        (_name, _key, _quantity, _price) = ("", "", 1, 1);
+    }
+
+    private async Task SaveAsync()
+    {
+        var entry = new ShopEntry(_key.Trim().ToLowerInvariant(), _name.Trim(), _item!.Id, _quantity, _price, _editing?.OnSale ?? true);
+        var before = _editing;
+        _busy = true;
+        _result = await State.RunAsync($"{(before is null ? "Add to" : "Change in")} shop: {entry.Name}", admin => admin.SaveShopItemAsync(entry, before));
+        if (_result.Ok)
+            ClearForm();
+        await LoadAsync();
+    }
+
+    private async Task SetAsync(ShopEntry item, bool on)
+    {
+        _busy = true;
+        _result = await State.RunAsync($"{(on ? "Put on" : "Take off")} sale: {item.Name}", admin => admin.SaveShopItemAsync(item with { OnSale = on }, item));
+        await LoadAsync();
+    }
+
+    private async Task RemoveAsync(ShopEntry item)
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Remove from shop", $"Remove {item.Name} from the shop?", "Remove", cancelText: "Cancel") != true)
+            return;
+        _busy = true;
+        _result = await State.RunAsync($"Remove from shop: {item.Name}", admin => admin.RemoveShopItemAsync(item.Key));
+        if (_editing?.Key == item.Key)
+            ClearForm();
+        await LoadAsync();
+    }
+
+    private IEnumerable<(string Name, string Value)> Changes()
+    {
+        if (_shop is null)
+            return [];
+        return new (string Name, string Value)[]
+        {
+            ("npckill", $"{_npc}"), ("bosskill", $"{_boss}"), ("timeamount", $"{_time}"), ("timeminutes", $"{_minutes}"),
+            ("skipidle", _skipIdle ? "true" : "false"), ("enabled", _enabled ? "true" : "false") // last, so it opens with the new amounts
+        }.Where(change => !change.Value.Equals(_shop.Setting(change.Name), StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task SaveSettingsAsync()
+    {
+        var changes = Changes().ToList();
+        _busy = true;
+        _settingsResult = await State.RunAsync("Economy settings", admin => admin.SetEconomyAsync(changes));
+        await Task.Delay(1500); // the DLL applies them within a second
+        await LoadAsync();
+    }
+
+    private static string Kind(string kind) => kind switch
+    {
+        "npc" => "NPC kill", "boss" => "Boss kill", "time" => "Time online", "buy" => "Bought", "refund" => "Refund", "admin" => "Admin", _ => kind
+    };
+
+    private static string LocalTime(string utc) =>
+        DateTime.TryParse(utc, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time) ? time.ToString("d MMM HH:mm") : utc;
+}

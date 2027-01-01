@@ -66,4 +66,20 @@ public sealed class ParserTests
         Assert.Equal("Stone", ItemCatalog.Name(10001));
         Assert.Contains(ItemCatalog.Search("Stygian Raider Bracers"), item => item.Id == 52423);
     }
+
+    [Fact]
+    public void Shop_reads_items_settings_and_history()
+    {
+        static System.Text.Json.Nodes.JsonObject Json(string text) => System.Text.Json.Nodes.JsonNode.Parse(text)!.AsObject();
+        var shop = ShopState.Parse(
+            Json("""{"open":true,"currency":"Bronze Coins","items":[{"key":"stone","name":"Stone Pile","onSale":false,"price":20,"quantity":100,"templateId":10001}]}"""),
+            Json("""{"state":"on","settings":{"npckill":"2"}}"""));
+        Assert.True(shop.Open);
+        Assert.Equal(new ShopEntry("stone", "Stone Pile", 10001, 100, 20, false), Assert.Single(shop.Items));
+        Assert.Equal("2", shop.Setting("npckill"));
+        Assert.Equal("", shop.Setting("missing"));
+        Assert.Equal(new EconomyEntry("2026-12-31 12:24:21", 143, "buy", -20, "100 x Stone Pile"),
+            Assert.Single(ShopState.ParseHistory(Json("""{"entries":[{"at":"2026-12-31 12:24:21","characterId":"143","kind":"buy","coins":-20,"detail":"100 x Stone Pile"}]}"""))));
+        Assert.Empty(ShopState.Parse(Json("{}"), Json("{}")).Items);
+    }
 }

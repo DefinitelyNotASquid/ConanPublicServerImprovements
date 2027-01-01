@@ -38,6 +38,30 @@ ConanAccountRescueFix files, which do a subset of the same thing. Remove those f
 
 **Windows servers only.** It hasn't been tested under Wine.
 
+## Shop and economy
+
+Off until you turn it on. Players earn coins and spend them in a shop you fill. The coins are a real item, Bronze
+Coins by default, so they can be traded, stored and looted.
+
+- **Players type** `!shop` to see what's for sale, `!buy <key> [number]` to buy it and `!balance` to count their coins.
+- **Rewards:** coins per NPC kill, per boss kill (only the killer is paid) and for time online. All start at 0.
+- **Set it up** on the Shop page of Conan RCON Admin, over RCON, or in the `[Economy]` section of the ini:
+
+```
+cpsi shop add stone 10001 100 10 Stone Pile     100 stone (item 10001) for 10 coins, bought with !buy stone
+cpsi shop set stone price 15                    also name, item, quantity, onsale
+cpsi shop remove stone
+cpsi economy                                    every setting and its value
+cpsi economy set npckill 2
+cpsi economy set enabled true                   opens the shop; you can fill it before this
+cpsi economy give <player> <amount>
+cpsi economy history [player]
+```
+
+The history keeps 30 days (`HistoryDays`). If a purchase can't be delivered in full, the coins go back. Coins that don't fit in a backpack wait until there's
+room. The shop and its history are kept in `ConanSandbox\Saved\ConanPublicServerImprovements.db`, apart from the
+game's own database.
+
 ## Check that it's working
 
 Everything is logged to `ConanSandbox\Binaries\Win64\ConanPublicServerImprovements.log`. About 30 seconds after
@@ -92,8 +116,8 @@ software loaded into the server, such as a host's monitoring tools, keeps workin
    the empty account the race created. It uses Windows' own `winsqlite3.dll` and checks that the account has no
    characters before deleting it.
 
-It writes no files other than its log. The account rescue is the one exception: it edits the game database,
-as described above.
+It writes its log and, if you use the shop, the shop's own database and the settings you change over RCON. The
+account rescue is the only part that edits the game database, as described above.
 
 ## Verify a release
 

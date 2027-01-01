@@ -628,6 +628,57 @@ public sealed partial class ServerAdmin(RconSession rcon, ServerOptions options)
             (data["cooldown"] as JsonArray ?? []).Select(n => n!.GetValue<string>()).ToList());
     }
 
+    // ---------- shop ----------
+
+    public async Task<ShopState> ShopAsync(CancellationToken ct = default) =>
+        ShopState.Parse(await ShopDataAsync("shop list", ct), await ShopDataAsync("economy", ct));
+
+    public async Task<IReadOnlyList<EconomyEntry>> EconomyHistoryAsync(CancellationToken ct = default) =>
+        ShopState.ParseHistory(await ShopDataAsync("economy history", ct));
+
+    private async Task<JsonObject> ShopDataAsync(string command, CancellationToken ct)
+    {
+        var reply = await Cpsi.JsonAsync(command, ct);
+        if (reply is { Ok: true, Data: { } data })
+            return data;
+        throw new InvalidOperationException(reply?.Text.StartsWith("Unknown cpsi command", StringComparison.Ordinal) == true
+            ? "The DLL on this server is too old to have a shop; it needs a newer version."
+            : reply?.Text ?? "This server doesn't have the ConanPublicServerImprovements DLL.");
+    }
+
+    /// <summary>Adds the item, or with <paramref name="before"/> sends only what changed. Stops at the first refusal.</summary>
+    public async Task<ActionResult> SaveShopItemAsync(ShopEntry item, ShopEntry? before, CancellationToken ct = default)
+    {
+        if (before is null)
+            return await Cpsi.RunAsync($"shop add {item.Key} {Id(item.TemplateId)} {item.Quantity} {item.Price} {item.Name}", ct);
+        var changes = new List<string>();
+        if (item.Name != before.Name) changes.Add($"name {item.Name}");
+        if (item.TemplateId != before.TemplateId) changes.Add($"item {Id(item.TemplateId)}");
+        if (item.Quantity != before.Quantity) changes.Add($"quantity {item.Quantity}");
+        if (item.Price != before.Price) changes.Add($"price {item.Price}");
+        if (item.OnSale != before.OnSale) changes.Add($"onsale {(item.OnSale ? "true" : "false")}");
+        return await RunAllAsync(changes.Select(change => $"shop set {before.Key} {change}"), ct);
+    }
+
+    public Task<ActionResult> RemoveShopItemAsync(string key, CancellationToken ct = default) => Cpsi.RunAsync($"shop remove {key}", ct);
+
+    public Task<ActionResult> SetEconomyAsync(IEnumerable<(string Name, string Value)> settings, CancellationToken ct = default) =>
+        RunAllAsync(settings.Select(setting => $"economy set {setting.Name} {setting.Value}"), ct);
+
+    private async Task<ActionResult> RunAllAsync(IEnumerable<string> commands, CancellationToken ct)
+    {
+        var last = new ActionResult(true, "Nothing changed.");
+        var done = 0;
+        foreach (var command in commands)
+        {
+            last = await Cpsi.RunAsync(command, ct);
+            if (!last.Ok)
+                return done == 0 ? last : ActionResult.Failed($"{done} changes were saved, then: {last.Message}");
+            done++;
+        }
+        return done > 1 ? new ActionResult(true, $"Saved {done} changes.") : last;
+    }
+
     // ---------- send home ----------
 
     /// <summary>Beds and bedrolls owned by the character or their clan (a clan's beds are shared by every member).</summary>

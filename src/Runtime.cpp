@@ -1928,6 +1928,8 @@ struct WinSqlite {
     int (*bindText)(void *, int, const char *, int, void *){};
     int (*step)(void *){};
     int64_t (*columnInt64)(void *, int){};
+    const unsigned char *(*columnText)(void *, int){};
+    int (*columnCount)(void *){};
     int (*finalize)(void *){};
     int (*changes)(void *){};
     const char *(*errmsg)(void *){};
@@ -1947,6 +1949,7 @@ bool LoadWinSqlite() {
         !get(sqlite.prepare, "sqlite3_prepare_v2") || !get(sqlite.bindInt64, "sqlite3_bind_int64") ||
         !get(sqlite.bindText, "sqlite3_bind_text") || !get(sqlite.step, "sqlite3_step") ||
         !get(sqlite.columnInt64, "sqlite3_column_int64") || !get(sqlite.finalize, "sqlite3_finalize") ||
+        !get(sqlite.columnText, "sqlite3_column_text") || !get(sqlite.columnCount, "sqlite3_column_count") ||
         !get(sqlite.changes, "sqlite3_changes") || !get(sqlite.errmsg, "sqlite3_errmsg"))
         return false;
     sqlite.module = module;
@@ -1954,13 +1957,16 @@ bool LoadWinSqlite() {
 }
 class SqliteDb {
   public:
-    explicit SqliteDb(const std::filesystem::path &path) {
+    static constexpr int readOnly = 0x1, readWrite = 0x2, create = 0x2 | 0x4;
+    explicit SqliteDb(const std::filesystem::path &path, int mode = readWrite) {
         if (!LoadWinSqlite())
             Fail("winsqlite3_unavailable");
         auto utf8 = path.u8string();
-        constexpr int readWrite = 0x2, noMutex = 0x8000;
-        if (sqlite.open(reinterpret_cast<const char *>(utf8.c_str()), &db, readWrite | noMutex, nullptr) != 0) {
+        constexpr int noMutex = 0x8000;
+        if (sqlite.open(reinterpret_cast<const char *>(utf8.c_str()), &db, mode | noMutex, nullptr) != 0) {
             std::string message = db ? sqlite.errmsg(db) : "no handle";
+            if (db)
+                sqlite.close(db);
             Fail("database_open_failed:" + message);
         }
         sqlite.busyTimeout(db, 2000);
@@ -1988,6 +1994,40 @@ class SqliteDb {
     // Runs one statement; binds are int64 or text in order. Returns column 0 of the first row (0 with no row) and,
     // through changed, how many rows it changed.
     int64_t Run(const char *sql, const std::vector<std::variant<int64_t, std::string>> &binds, int *changed = nullptr) {
+        auto owned = Prepare(sql, binds);
+        auto statement = owned.get();
+        int64_t value = 0;
+        int status = sqlite.step(statement);
+        if (status == 100) // SQLITE_ROW
+            value = sqlite.columnInt64(statement, 0);
+        else if (status != 101) // SQLITE_DONE
+            Fail(std::string("sql_step_failed:") + sqlite.errmsg(db));
+        if (changed)
+            *changed = sqlite.changes(db);
+        return value;
+    }
+
+    // Every row of a query, as text (NULL is empty).
+    std::vector<std::vector<std::string>> Rows(const char *sql,
+                                               const std::vector<std::variant<int64_t, std::string>> &binds) {
+        auto owned = Prepare(sql, binds);
+        std::vector<std::vector<std::string>> rows;
+        int status;
+        while ((status = sqlite.step(owned.get())) == 100) { // SQLITE_ROW
+            std::vector<std::string> row(static_cast<size_t>(sqlite.columnCount(owned.get())));
+            for (size_t i = 0; i < row.size(); ++i)
+                if (auto text = sqlite.columnText(owned.get(), static_cast<int>(i)))
+                    row[i] = reinterpret_cast<const char *>(text);
+            rows.push_back(row);
+        }
+        if (status != 101) // SQLITE_DONE
+            Fail(std::string("sql_step_failed:") + sqlite.errmsg(db));
+        return rows;
+    }
+
+  private:
+    using Statement = std::unique_ptr<void, int (*)(void *)>;
+    Statement Prepare(const char *sql, const std::vector<std::variant<int64_t, std::string>> &binds) {
         void *statement{};
         if (sqlite.prepare(db, sql, -1, &statement, nullptr) != 0 || !statement)
             Fail(std::string("sql_prepare_failed:") + sqlite.errmsg(db));
@@ -2000,18 +2040,8 @@ class SqliteDb {
             if (status != 0)
                 Fail(std::string("sql_bind_failed:") + sqlite.errmsg(db));
         }
-        int64_t value = 0;
-        int status = sqlite.step(statement);
-        if (status == 100) // SQLITE_ROW
-            value = sqlite.columnInt64(statement, 0);
-        else if (status != 101) // SQLITE_DONE
-            Fail(std::string("sql_step_failed:") + sqlite.errmsg(db));
-        if (changed)
-            *changed = sqlite.changes(db);
-        return value;
+        return owned;
     }
-
-  private:
     void *db{};
     bool inTransaction{};
 };
@@ -3181,6 +3211,8 @@ std::vector<ArenaBox> ReadExemptAreas() {
     return boxes;
 }
 // Worker thread. Logs a line only when a value changes, so the log shows what is in force.
+std::string ReadEconomySettings();
+extern std::atomic<bool> rconEconomyOn, settingsReadRequested, economyOn;
 void ReadSettings() {
     static std::string last;
     bool exists = GetFileAttributesW(SettingsPath().c_str()) != INVALID_FILE_ATTRIBUTES;
@@ -3200,6 +3232,7 @@ void ReadSettings() {
     rconQuestFixesOn = SettingBool(L"RconCommands", L"QuestFixes", true);
     rconItemsOn = SettingBool(L"RconCommands", L"Items", true);
     rconEditsOn = SettingBool(L"RconCommands", L"Edits", true);
+    rconEconomyOn = SettingBool(L"RconCommands", L"Economy", true);
     chatCommandsOn = SettingBool(L"ChatCommands", L"Enabled", true);
     chatHelpOn = SettingBool(L"ChatCommands", L"Help", true);
     chatTransmogOn = SettingBool(L"ChatCommands", L"Transmog", true);
@@ -3231,12 +3264,13 @@ void ReadSettings() {
                    (rconCommandsOff ? std::string("off")
                                     : "on (PlayerHelp " + onOff(rconPlayerHelpOn) + ", QuestFixes " +
                                           onOff(rconQuestFixesOn) + ", Items " + onOff(rconItemsOn) + ", Edits " +
-                                          onOff(rconEditsOn) + ")") +
+                                          onOff(rconEditsOn) + ", Economy " + onOff(rconEconomyOn) + ")") +
                    ", chat commands " +
                    (chatCommandsOn ? "on (help " + onOff(chatHelpOn) + ", transmog " + onOff(chatTransmogOn) +
                                          ", opencaches " + onOff(chatOpenCachesOn) + ", shown in chat " +
                                          onOff(chatShowCommands) + ")"
-                                   : std::string("off"));
+                                   : std::string("off")) +
+                   ", economy " + ReadEconomySettings();
     if (summary != last) {
         last = summary;
         LogRuntime("Settings: " + summary);
@@ -3623,7 +3657,8 @@ std::string CpsiStatus() {
         d["groups"] = {{"PlayerHelp", rconPlayerHelpOn.load()},
                        {"QuestFixes", rconQuestFixesOn.load()},
                        {"Items", rconItemsOn.load()},
-                       {"Edits", rconEditsOn.load()}};
+                       {"Edits", rconEditsOn.load()},
+                       {"Economy", rconEconomyOn.load()}};
         d["features"] = Json::array({
             {{"name", "Corrupting Curse fix"}, {"state", FixState(curseFixOff, buffStartName != 0)},
              {"counters", {{"clearsCorrected", cursePatched.load()}, {"selfRefreshesBlocked", curseSelfRefreshBlocked.load()}}}},
@@ -5451,6 +5486,7 @@ std::string CmdFreeze(const std::vector<std::string> &words, bool freeze) {
         Fail("the game has their movement mode at " + std::to_string(mode));
     return (freeze ? "Froze " : "Unfroze ") + Who(player) + ".";
 }
+#include "Economy.inl"
 const char *cpsiHelp = "cpsi commands:\n"
                        "status | players | events | inventory <player> [backpack|equipment|hotbar|all] | "
                        "quests <player> | journeys <player> | knows <player> feat|recipe <id> | "
@@ -5466,6 +5502,10 @@ const char *cpsiHelp = "cpsi commands:\n"
                        "learnrecipe <player> <id> | settransmog <player> <backpack slot> <appearance id>\n"
                        "Edits: renamecharacter <player> <new name> | setlevel <player> <level> | "
                        "renameclan <clan id> <new name> | clanleader <clan id> <player>\n"
+                       "Economy: shop [list] | shop add <key> <item id> <quantity> <price> <name> | "
+                       "shop set <key> name|item|quantity|price|onsale <value> | shop remove <key> | "
+                       "economy | economy set <setting> <value> | economy give <player> <amount> | "
+                       "economy balance <player> | economy history [player]\n"
                        "<player> is a character ID or a name, typed as it is (spaces included). Groups are turned on "
                        "in the [RconCommands] section of ConanPublicServerImprovements.ini.";
 // Runs one cpsi command line (without the leading "cpsi"). Changes are logged. `failed` is set when the command
@@ -5488,6 +5528,8 @@ std::string RunCpsiText(const std::string &line, bool &failed) {
                                   {"knows", nullptr, ""},
                                   {"containers", nullptr, ""},
                                   {"character", nullptr, ""},
+                                  {"shop", nullptr, ""}, // changes check the Economy group themselves
+                                  {"economy", nullptr, ""},
                                   {"settransmog", &rconItemsOn, "Items"},
                                   {"teleport", &rconPlayerHelpOn, "PlayerHelp"},
                                   {"message", &rconPlayerHelpOn, "PlayerHelp"},
@@ -5521,7 +5563,9 @@ std::string RunCpsiText(const std::string &line, bool &failed) {
     try {
         if (command == "clanleader")
             JoinPlayerName(words, 2);
-        else if (command != "renameclan")
+        else if (command == "economy" && words.size() > 2 && Lower(words[1]) != "set")
+            JoinPlayerName(words, 2);
+        else if (command != "renameclan" && command != "shop" && command != "economy")
             JoinPlayerName(words, 1);
         if (command == "teleport" && words.size() != 5)
             JoinPlayerName(words, 2);
@@ -5573,6 +5617,10 @@ std::string RunCpsiText(const std::string &line, bool &failed) {
             reply = CmdRenameClan(words);
         else if (command == "clanleader")
             reply = CmdClanLeader(words);
+        else if (command == "shop")
+            reply = CmdShop(words);
+        else if (command == "economy")
+            reply = CmdEconomy(words);
     } catch (const std::exception &e) {
         reply = "cpsi " + command + " failed: " + e.what();
         failed = true;
@@ -6128,7 +6176,7 @@ std::string OpenCaches(uintptr_t character) {
 // Settings ([ChatCommands]) and the queue.
 struct PendingChatCommand {
     Handle controller;
-    std::string command;
+    std::string command, line; // line: the command with its words, for the economy
 };
 std::deque<PendingChatCommand> chatCommandQueue;      // game thread only
 std::map<std::pair<int64_t, std::string>, uint64_t> chatCommandLast; // (character, command group) -> last run
@@ -6142,8 +6190,10 @@ const ChatCommandInfo chatCommandTable[] = {
     {"help", 0, &chatHelpOn, 2000},           {"transmog", 0, &chatTransmogOn, 5000},
     {"transmog-helm", 3, &chatTransmogOn, 5000}, {"transmog-chest", 4, &chatTransmogOn, 5000},
     {"transmog-gloves", 5, &chatTransmogOn, 5000}, {"transmog-leggings", 6, &chatTransmogOn, 5000},
-    {"transmog-boots", 7, &chatTransmogOn, 5000}, {"opencaches", 0, &chatOpenCachesOn, 10000}};
-const ChatCommandInfo *ChatCommand(const std::string &message) {
+    {"transmog-boots", 7, &chatTransmogOn, 5000}, {"opencaches", 0, &chatOpenCachesOn, 10000},
+    {"shop", 0, &economyOn, 1000}, {"buy", 0, &economyOn, 1000},
+    {"balance", 0, &economyOn, 1000}};
+const ChatCommandInfo *ChatCommand(const std::string &message, std::string &line) {
     auto text = message;
     while (!text.empty() && isspace(static_cast<unsigned char>(text.back())))
         text.pop_back();
@@ -6152,7 +6202,10 @@ const ChatCommandInfo *ChatCommand(const std::string &message) {
         ++start;
     if (start >= text.size() || text[start] != '!')
         return nullptr;
-    auto name = Lower(text.substr(start + 1));
+    line = text.substr(start + 1);
+    auto name = Lower(line);
+    if (auto word = name.substr(0, name.find(' ')); IsEconomyChat(word)) // these take words after them
+        name = word;
     for (auto &entry : chatCommandTable)
         if (name == entry.name && entry.on->load())
             return &entry;
@@ -6165,17 +6218,19 @@ std::string ChatHelp() {
                 "(or one slot: !transmog-helm, -chest, -gloves, -leggings, -boots).";
     if (chatOpenCachesOn)
         text += " !opencaches opens the Ophidian Magi's Caches in your backpack.";
+    text += EconomyHelp();
     return text;
 }
 // EventHook, game thread: true when the chat message is one of our commands and must not be shown.
 bool SeeChatCommand(uintptr_t controller, uintptr_t frame) {
     if (Get<uint8_t>(frame + 120)) // generated by the game, not typed
         return false;
-    auto command = ChatCommand(ReadFString(frame + 104));
+    std::string line;
+    auto command = ChatCommand(ReadFString(frame + 104), line);
     if (!command)
         return false;
     if (chatCommandQueue.size() < 64)
-        chatCommandQueue.push_back({Ref(controller), command->name});
+        chatCommandQueue.push_back({Ref(controller), command->name, Lower(line)});
     return !chatShowCommands;
 }
 // Drain, game thread: runs queued commands after the chat RPC has returned.
@@ -6216,13 +6271,16 @@ void ChatCommandsTick() {
                 reply = ChatHelp();
             else if (pending.command == "opencaches")
                 reply = OpenCaches(character);
+            else if (IsEconomyChat(pending.command))
+                reply = EconomyChat(controller, character, id, pending.line);
             else if (!fullIntSetter)
                 reply = "!transmog is not available on this server right now.";
             else
                 reply = CopyLooks(character, command->location, command->name + 9);
             ++chatCommandsRun;
-            SendChat(controller, "Global", "Server", reply);
-            if (pending.command != "help")
+            if (!reply.empty())
+                SendChat(controller, "Global", "Server", reply);
+            if (pending.command != "help" && pending.command != "shop" && pending.command != "balance")
                 LogRuntime("Chat command !" + pending.command + " from " + who + ": " + reply);
         } catch (const std::exception &e) {
             ++chatCommandErrors;
@@ -6241,6 +6299,7 @@ void Drain() {
             ChatCommandsTick();
         StartupBuildingCheckTick();
         RconCommandsTick();
+        EconomyTick();
         if (!pendingCorpses.empty())
             ClaimCorpseTick();
         WorldEventsTick();
@@ -6546,12 +6605,13 @@ void StartRuntime(const EngineAnchors &anchors, const std::filesystem::path &dir
             LogRuntime(std::string("RCON commands unavailable: ") + e.what());
         }
         ReadWorldEventsSettings();
+        std::thread(EconomyWorker).detach();
         std::thread([] {
             for (uint64_t tick = 0;; ++tick) {
                 Sleep(250);
                 if (Disabled(logDirectory))
                     enabled = false;
-                if (tick % 20 == 0)
+                if (tick % 20 == 0 || settingsReadRequested.exchange(false))
                     ReadSettings();
                 if (!siegeSupportOff && (tick % 120 == 60 || siegeRescanRequested.exchange(false)))
                     try {
