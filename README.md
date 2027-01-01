@@ -21,6 +21,7 @@ and the server runs as normal. A new release is needed after each game update.
 | Siege support rule | On | Nothing can be placed on a trebuchet, ballista or siege foundation, which stops vaults being stacked on siege engines inside bases. Siege parts and explosive jars are still allowed. |
 | Magi cache limit | On | Mek-Kamoses sells Ophidian Magi's Caches past the backpack's slot limit, and huge stacks break inventories. Once a backpack holds `Limit` caches, the purchase is refused before anything is paid. |
 | Siptah world events | On | The sorcerer world events (Grave Matters, Witch Hunt, ...) never run on the Isle of Siptah because of three data errors. This fixes them in memory and can raise how many events run at once. |
+| Shop and economy | Off | Players earn money for kills and time online and spend it in a shop you fill. Money is a real item, or a balance kept in a database. See [Shop and economy](#shop-and-economy). |
 
 Every setting is in [`ConanPublicServerImprovements.ini`](ConanPublicServerImprovements.ini), which also
 describes each one.

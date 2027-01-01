@@ -57,7 +57,7 @@ public static class Changelog
             "Building and land-claim report, abandoned bases, raid log, clans, bans and whitelist, broadcasts with presets, RCON console.",
             "With the ConanPublicServerImprovements DLL: checked kill, teleport, messages, items, feats, recipes, transmog, inventory, quests, journeys and world events.",
             "Also with the DLL: character sheets with attributes, perks and armor, item icons in inventories, each clan's contents and followers, and live renames of characters and clans.",
-            "Shop page (beta, with the DLL): put items up for sale, set rewards for kills and time online, and see the latest payments and purchases.",
+            "Shop page (with the DLL): put items up for sale, choose coins or account balances, set rewards for kills and time online, and see the latest payments and purchases.",
         ]),
     ];
 }
