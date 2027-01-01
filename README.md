@@ -62,8 +62,10 @@ cpsi economy history [player]
 cpsi economy wipe confirm                       after a full wipe: deletes balances and history
 ```
 
-The history keeps 30 days (`HistoryDays`). If a purchase can't be delivered in full, the coins go back. Coins that don't fit in a backpack wait until there's
-room. ### Account balances
+The history keeps 30 days (`HistoryDays`). If a purchase can't be delivered in full, the coins go back. Coins that
+don't fit in a backpack wait until there's room. The shop and its history are kept in `ConanSandbox\Saved\ConanPublicServerImprovements.db`, apart from the game's own database.
+
+### Account balances
 
 With `Currency=account`, money is a balance on each character instead of an item, so it can't be looted, and players
 can give each other some with `!pay <player> <amount>`. Put `ConanEconomyDatabase.dll` (a separate download) next to
@@ -76,9 +78,6 @@ for but not delivered are given back.
 **After a full wipe**, run `cpsi economy wipe confirm`. The game hands out the same character IDs again, so new players
 would otherwise get the old balances. It deletes this server's balances (or coins still waiting) and history; items
 for sale stay.
-
-The shop and its history are kept in `ConanSandbox\Saved\ConanPublicServerImprovements.db`, apart from the
-game's own database.
 
 ## Check that it's working
 
