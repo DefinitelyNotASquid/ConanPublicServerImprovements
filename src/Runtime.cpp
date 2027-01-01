@@ -2398,6 +2398,8 @@ uintptr_t siegePlaceFunction{};
 int siegeTransformOffset = -1, siegeTranslationOffset = -1, siegeRecipeOffset = -1;
 std::unordered_set<uintptr_t> siegeOtherRpcs; // game thread only
 std::atomic<bool> siegeSupportOff{false}, siegeRescanRequested{true};
+std::atomic<bool> ramFixOff{false}; // BatteringRam.inl
+std::atomic<uint64_t> ramsFixed{0}, ramFixErrors{0};
 std::string SiegeSupportMessage();
 std::atomic<uint64_t> siegePlacementsChecked{0}, siegePlacementsBlocked{0}, siegeSupportErrors{0}, siegeScans{0},
     siegeScanMs{0}, siegeEnginesKnown{0};
@@ -3225,6 +3227,7 @@ void ReadSettings() {
     claimCorpseLifeSpan = static_cast<float>(SettingInt(L"ClaimBodyRule", L"BodySeconds", 600, 30, 86400));
     auto boxes = ReadExemptAreas();
     siegeSupportOff = !SettingBool(L"SiegeSupportRule", L"Enabled", true);
+    ramFixOff = !SettingBool(L"BatteringRamFix", L"Enabled", true);
     magiLimitOff = !SettingBool(L"MagiCacheLimit", L"Enabled", true);
     magiCacheLimit = SettingInt(L"MagiCacheLimit", L"Limit", magiCacheDefaultLimit, 1, 100000);
     buildingCheckOff = !SettingBool(L"StartupBuildingCheck", L"Enabled", true);
@@ -3260,6 +3263,7 @@ void ReadSettings() {
                    onOff(!battlEyeKickGuardOff) + " (message " + onOff(!battlEyeKickNoticeOff) +
                    "), account rescue " + onOff(!accountRescueOff) + ", claim body rule " + onOff(!claimCorpseOff) +
                    " (" + std::to_string(static_cast<int>(claimCorpseLifeSpan.load())) + " s), siege support rule " + onOff(!siegeSupportOff) +
+                   ", battering ram fix " + onOff(!ramFixOff) +
                    ", Magi cache limit " + onOff(!magiLimitOff) + " (" + std::to_string(magiCacheLimit.load()) +
                    "), startup building check " + onOff(!buildingCheckOff) + ", RCON commands " +
                    (rconCommandsOff ? std::string("off")
@@ -3675,6 +3679,8 @@ std::string CpsiStatus() {
              {"counters", {{"bodiesLimited", claimCorpseCut.load()}}}},
             {{"name", "Siege support rule"}, {"state", siegeSupportOff ? "off" : "on"},
              {"counters", {{"placementsRefused", siegePlacementsBlocked.load()}}}},
+            {{"name", "Battering ram fix"}, {"state", ramFixOff ? "off" : "on"},
+             {"counters", {{"ramsFixed", ramsFixed.load()}, {"errors", ramFixErrors.load()}}}},
             {{"name", "Magi cache limit"}, {"state", magiLimitOff ? "off" : "on"},
              {"detail", std::to_string(magiCacheLimit.load())},
              {"counters", {{"purchasesRefused", magiPurchasesBlocked.load()}}}},
@@ -3698,6 +3704,8 @@ std::string CpsiStatus() {
             n(claimCorpseCut) + " bodies given the time limit\n";
     text += "Siege support rule: " + std::string(siegeSupportOff ? "off" : "on") + ", " +
             n(siegePlacementsBlocked) + " placements refused\n";
+    text += "Battering ram fix: " + std::string(ramFixOff ? "off" : "on") + ", " + n(ramsFixed) +
+            " rams made to wear normally" + (ramFixErrors ? ", " + n(ramFixErrors) + " errors" : "") + "\n";
     text += "Magi cache limit: " + std::string(magiLimitOff ? "off" : "on") + " (" +
             std::to_string(magiCacheLimit.load()) + "), " + n(magiPurchasesBlocked) + " purchases refused\n";
     text += "Siptah world events: " + std::string(worldEventsOff ? "off" : events) + "\n";
@@ -6294,6 +6302,7 @@ void ChatCommandsTick() {
         }
     }
 }
+#include "BatteringRam.inl"
 void Drain() {
     if (enabled) {
         if (!chatCommandQueue.empty())
@@ -6302,6 +6311,7 @@ void Drain() {
         RconCommandsTick();
         EconomyTick();
         AccountTick();
+        BatteringRamTick();
         if (!pendingCorpses.empty())
             ClaimCorpseTick();
         WorldEventsTick();
@@ -6495,6 +6505,7 @@ void LogHourlySummary() {
                              {"accounts rescued", accountRescues, 0},
                              {"bodies given the claim time limit", claimCorpseCut, 0},
                              {"siege placements refused", siegePlacementsBlocked, 0},
+                             {"battering rams made to wear normally", ramsFixed, 0},
                              {"Magi cache purchases refused", magiPurchasesBlocked, 0},
                              {"world event region fixes", regionRewrites, 0}};
     std::string line;

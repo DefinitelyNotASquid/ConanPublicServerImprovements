@@ -51,6 +51,10 @@ public static class Changelog
 {
     public static readonly (string Version, string[] Notes)[] Entries =
     [
+        ("1.1.1",
+        [
+            "The server DLL now stops a battering ram durability exploit. Update winmm.dll on your server to get it.",
+        ]),
         ("1.1.0",
         [
             "First release: saved servers, live player list and actions, character finder, map with players, beds and building heatmap.",

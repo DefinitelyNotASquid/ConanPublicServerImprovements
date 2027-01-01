@@ -1,0 +1,31 @@
+# Posts a release's notes to Discord. Runs after each full release, or by hand for any release.
+# Needs the repository secret DISCORD_RELEASE_WEBHOOK (a Discord channel's webhook URL); without it, nothing is posted.
+name: discord
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to post, such as v1.1.1
+        required: true
+permissions:
+  contents: read
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+      WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Post the release notes
+        run: |
+          if [ -z "$WEBHOOK" ]; then echo "::notice::DISCORD_RELEASE_WEBHOOK isn't set, so nothing was posted"; exit 0; fi
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json name,tagName,body,url > release.json
+          python3 .github/scripts/discord_message.py release.json > message.json
+          curl --fail --silent --show-error -H 'Content-Type: application/json' --data @message.json "$WEBHOOK"
